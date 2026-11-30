@@ -3350,40 +3350,77 @@ const warGuessCloseSeconds = (schedule) => {
   return 19 * 3600 + 55 * 60; // 兜底 19:55
 };
 
+/** 兜底用的截止时刻（无赛程时）：19:55 */
+const WAR_GUESS_DEFAULT_CLOSE = 19 * 3600 + 55 * 60;
+
+/**
+ * 今天是否本月最后一个周日。
+ *
+ * 玩家侧规则：月赛在「当月第四场周赛（每周六）结束后的那个周日」20:00 开打，
+ * 也就是每月最后一个周日。赛程表偶尔滞后或录错（如 12 月的 endDate），
+ * 这时按这条规则兜底，避免决赛日按钮点不了、白白错过 5 分钟窗口。
+ * @param {Date} date 待判断日期
+ * @returns {boolean} 是否本月最后一个周日
+ */
+const isLastSundayOfMonth = (date) => {
+  if (date.getDay() !== 0) return false;
+  const lastDayOfMonth = new Date(
+    date.getFullYear(),
+    date.getMonth() + 1,
+    0,
+  ).getDate();
+  return date.getDate() + 7 > lastDayOfMonth;
+};
+
+/** 下个月最后一个周日（用于提示文案） */
+const nextLastSunday = () => {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  while (d.getDay() !== 0) d.setDate(d.getDate() - 1);
+  return d;
+};
+
 const isWarGuessActivityOpen = computed(() => {
-  const schedule = warGuessSchedule.value;
-  if (!schedule) return false;
   const now = new Date();
   const seconds =
     now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-  return seconds < warGuessCloseSeconds(schedule);
+  const schedule = warGuessSchedule.value;
+  // 1) 赛程表优先：今天的 endDate 就是决赛日
+  if (schedule) return seconds < warGuessCloseSeconds(schedule);
+  // 2) 赛程表没有今天的记录时，按「每月最后一个周日」兜底
+  return isLastSundayOfMonth(now) && seconds < WAR_GUESS_DEFAULT_CLOSE;
 });
 
 const warGuessActivityTip = computed(() => {
   if (isWarGuessActivityOpen.value) return "";
+  const pad = (n) => String(n).padStart(2, "0");
   const schedule = warGuessSchedule.value;
   if (schedule) {
     const close = warGuessCloseSeconds(schedule);
-    const hh = String(Math.floor(close / 3600)).padStart(2, "0");
-    const mm = String(Math.floor((close % 3600) / 60)).padStart(2, "0");
+    const hh = pad(Math.floor(close / 3600));
+    const mm = pad(Math.floor((close % 3600) / 60));
     return `月赛助威已截止（${schedule.endDate} ${hh}:${mm}）`;
   }
   const now = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  const today = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
+  if (isLastSundayOfMonth(now)) {
+    return "月赛助威已截止（今天 19:55 截止，20:00 开赛）";
+  }
   const next = Object.values(apexScheduleMap)
     .filter(
       (item) =>
         Number(item.stage) === 10 &&
         item.endDate &&
-        String(item.endDate) > today,
+        String(item.endDate) > `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`,
     )
     .sort((a, b) => String(a.endDate).localeCompare(String(b.endDate)))[0];
-  if (!next) return "当前没有月赛赛程，暂时无法助威";
-  const close = warGuessCloseSeconds(next);
-  const hh = String(Math.floor(close / 3600)).padStart(2, "0");
-  const mm = String(Math.floor((close % 3600) / 60)).padStart(2, "0");
-  return `月赛助威仅在决赛日 ${next.endDate} ${hh}:${mm} 前开放`;
+  if (next) {
+    const close = warGuessCloseSeconds(next);
+    const hh = pad(Math.floor(close / 3600));
+    const mm = pad(Math.floor((close % 3600) / 60));
+    return `月赛助威仅在决赛日 ${next.endDate} ${hh}:${mm} 前开放`;
+  }
+  const d = nextLastSunday();
+  return `月赛助威仅在每月最后一个周日（${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}）20:00 前开放`;
 });
 
 const selectedTokens = ref([]);
