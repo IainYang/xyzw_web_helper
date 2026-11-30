@@ -597,12 +597,28 @@ app.get("/frontend-log/recent", (req, res) => {
 // Every API route uses the same credentials; /health remains public.
 /**
  * 后台推关执行器：循环跑在 Node 里，浏览器只负责展示。
- * 状态全部在内存，进程重启即清空，不自动续推。
+ * 状态会落盘（render-backend/data/pushing-state.json），重启后自动续推。
  */
 const pushingRunner = new PushingRunner({
   log: (level, source, message, meta) => addLog(level, source, message, meta),
   loadTokens,
 });
+
+// 恢复上次未跑完的推关（重启 / 发版更新后继续，不用重新点）
+pushingRunner.restore().catch((error) => {
+  console.error("[pushing] 恢复推关状态失败:", error?.message || error);
+});
+
+// pm2 restart 发的是 SIGINT：先把状态刷盘再退出，避免丢掉最后几秒的进度
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    try {
+      pushingRunner.flushNow();
+    } finally {
+      process.exit(0);
+    }
+  });
+}
 
 // ==================== 用户认证（白名单） ====================
 // 默认强制登录；本地调试可设 REQUIRE_LOGIN=0 关掉，方便不登录直接调接口
