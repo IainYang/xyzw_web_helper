@@ -801,6 +801,24 @@
                 roll，领不到就结束。周上限 8 次，每通一关多 1 次。
               </div>
             </n-tab-pane>
+            <n-tab-pane name="star" tab="星级">
+              <n-space>
+                <n-button
+                  size="small"
+                  @click="batchStarChallengeReward"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键领奖并转盘
+                </n-button>
+              </n-space>
+              <div class="pkroom-hint">
+                流程：`nmext_getinfo` 读三色寻宝次数 → `nmext_claimstarreward`
+                领星级进度奖励（本周已领则跳过）→ 按
+                铜(36997)/银(36998)/金(36999) 顺序用 `nmext_drawturntable`
+                把次数全部转掉，每次间隔 1 秒。
+                金盘没次数时提示「挑战阎罗获得寻宝次数」，不发请求。
+              </div>
+            </n-tab-pane>
           </n-tabs>
         </n-card>
       </div>
@@ -3171,6 +3189,7 @@ import {
   createTasksLegacy,
   createTasksNightmareReward,
   createTasksPkRoom,
+  createTasksStarChallenge,
   createTasksStore,
   createTasksTower,
   createTasksXuanwuBlessing,
@@ -4876,6 +4895,7 @@ function getScheduledTask(taskName) {
     batchApexClaimTasks,
     batchApexVote,
     batchNightmareReward,
+    batchStarChallengeReward,
     claimHangUpRewards,
     batchAddHangUpTime,
     resetBottles,
@@ -6392,6 +6412,8 @@ const { batchAppointPkRoom } = tasksPkRoom;
 
 const tasksNightmareReward = createTasksNightmareReward(createTaskDeps());
 const { batchNightmareReward } = tasksNightmareReward;
+const tasksStarChallenge = createTasksStarChallenge(createTaskDeps());
+const { batchStarChallengeReward } = tasksStarChallenge;
 
 const tasksApex = createTasksApex(createTaskDeps());
 const { batchApexGuess, batchApexClaimTasks, batchApexVote } = tasksApex;

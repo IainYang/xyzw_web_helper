@@ -347,6 +347,9 @@ export function registerDefaultCommands(reg) {
     .register("nightmare_claimweekreward")
     .register("nightmare_clickturntable")
     .register("nightmare_claimturnrewardtimes")
+    // 星级挑战（星级罗盘）
+    .register("nmext_claimstarreward")
+    .register("nmext_drawturntable", { itemId: 0 })
     .register("dungeon_selecthero")
     .register("bosstower_gethelprank")
     .register("dungeon_buymerchant")
@@ -1337,6 +1340,8 @@ export class XyzwWebSocketClient {
       nightmare_clickturntableresp: "nightmare_clickturntable",
       // 领额外次数的回执复用 clickturntableresp
       nightmare_claimturnrewardtimesresp: "nightmare_claimturnrewardtimes",
+      nmext_claimstarrewardresp: "nmext_claimstarreward",
+      nmext_drawturntableresp: "nmext_drawturntable",
       fight_startlevelresp: "fight_startlevel",
       fight_calcleveltimeresp: "fight_calcleveltime",
       fight_levelresp: "fight_level",
