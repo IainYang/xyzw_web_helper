@@ -154,6 +154,41 @@
       </div>
     </section>
 
+    <!-- 星级挑战 · 登记簿队伍（N 开头，和上面的十殿队伍完全独立） -->
+    <section class="block star-book">
+      <div class="block-title">
+        星级挑战 · 登记簿队伍（<strong>N 开头</strong
+        >，与上面十殿队伍互不相干）
+      </div>
+      <div class="row">
+        <span class="label">队伍 ID</span>
+        <n-input
+          v-model:value="starTeamId"
+          size="small"
+          placeholder="粘贴登记簿队伍 ID，例如 N123456"
+          style="width: 240px"
+          @keyup.enter="joinStarBookTeam"
+        />
+        <n-button
+          type="primary"
+          size="small"
+          :loading="starJoining"
+          :disabled="!starTeamId"
+          @click="joinStarBookTeam"
+          >加入队伍</n-button
+        >
+        <span class="hint"
+          >用上面勾选的账号依次加入（teamCfgId=7，不会碰十殿 1-8 的队伍）</span
+        >
+      </div>
+      <div v-if="starResults.length" class="star-results">
+        <div v-for="row in starResults" :key="row.id" class="star-row">
+          <span class="star-name">{{ row.name }}</span>
+          <span class="star-status" :class="row.status">{{ row.text }}</span>
+        </div>
+      </div>
+    </section>
+
     <section v-if="currentBoss" class="block">
       <div class="block-title row-between">
         <span>
@@ -2369,6 +2404,103 @@ async function joinOne(tokenId, id) {
   return { ok: false, reason: result.error?.message || "未知错误" };
 }
 
+/**
+ * 星级挑战（登记簿）队伍：teamCfgId = 7，队伍 ID 以 N 开头。
+ *
+ * 和上面十殿 1-8 的队伍是两套东西：不同 teamCfgId、不同 id 命名空间，
+ * 所以这里单独一组状态与按钮，互不影响（也不复用 teamId 输入框）。
+ */
+const STAR_TEAM_CFG_ID = 7;
+const starTeamId = ref('');
+const starJoining = ref(false);
+/** @type {import('vue').Ref<Array<{id: string, name: string, status: 'waiting'|'running'|'ok'|'already'|'fail', text: string}>>} */
+const starResults = ref([]);
+
+/**
+ * 更新某个账号的加入状态。
+ * @param {string} id tokenId
+ * @param {'waiting'|'running'|'ok'|'already'|'fail'} status 状态
+ * @param {string} text 展示文案
+ */
+const updateStarRow = (id, status, text) => {
+  const row = starResults.value.find((item) => item.id === id);
+  if (row) {
+    row.status = status;
+    row.text = text;
+  }
+};
+
+/**
+ * 让勾选的账号依次加入星级挑战登记簿队伍。
+ * @returns {Promise<void>} 无返回值，结果写进 starResults 与日志
+ */
+async function joinStarBookTeam() {
+  const team = String(starTeamId.value || '').trim();
+  if (!team) {
+    message.warning('先填登记簿队伍 ID');
+    return;
+  }
+  if (!/^n/i.test(team)) {
+    message.warning('登记簿队伍 ID 是 N 开头的，别误填十殿的队伍号');
+    return;
+  }
+  const ids = [...selected.value];
+  if (!ids.length) {
+    message.warning('先勾选要加入的账号');
+    return;
+  }
+  starJoining.value = true;
+  starResults.value = ids.map((id) => ({
+    id,
+    name: getName(id),
+    status: 'waiting',
+    text: '等待',
+  }));
+
+  let ok = 0;
+  let already = 0;
+  let fail = 0;
+  try {
+    for (const id of ids) {
+      updateStarRow(id, 'running', '连接中…');
+      try {
+        if (!(await ensureConnected(id))) {
+          throw new Error('连接失败');
+        }
+        updateStarRow(id, 'running', '加入中…');
+        const result = await send(id, 'matchteam_join', {
+          teamId: team,
+          teamCfgId: STAR_TEAM_CFG_ID,
+        });
+        if (result.ok) {
+          ok += 1;
+          updateStarRow(id, 'ok', '已加入');
+          addLog(getName(id), `已加入星级队伍 ${team}`, 'success');
+        } else if (String(result.code) === CODE_ALREADY_IN_TEAM) {
+          already += 1;
+          updateStarRow(id, 'already', '已在队伍中');
+        } else {
+          fail += 1;
+          const reason = result.error?.hint || result.error?.message || '失败';
+          updateStarRow(
+            id,
+            'fail',
+            result.code ? `[${result.code}] ${reason}` : reason,
+          );
+        }
+      } catch (error) {
+        fail += 1;
+        updateStarRow(id, 'fail', error?.message || '加入失败');
+      }
+    }
+  } finally {
+    starJoining.value = false;
+  }
+  const text = `星级队伍加入完成：成功 ${ok}，已在队 ${already}，失败 ${fail}`;
+  if (fail) message.warning(text);
+  else message.success(text);
+}
+
 async function prepareOne(tokenId, id) {
   if (!(await ensureConnected(tokenId)))
     return { ok: false, reason: "连接失败" };
@@ -3466,5 +3598,55 @@ async function runAll() {
 .empty {
   color: var(--text-tertiary, #999999);
   font-size: 12px;
+}
+
+/* 星级挑战登记簿队伍（与十殿队伍分开的独立区块） */
+.star-book {
+  border-left: 3px solid #6366f1;
+}
+
+.star-results {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px 12px;
+}
+
+.star-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary, rgba(148, 163, 184, 0.08));
+  font-size: 12px;
+}
+
+.star-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.star-status {
+  flex: 0 0 auto;
+  color: var(--text-tertiary, #999999);
+}
+
+.star-status.ok {
+  color: #16a34a;
+}
+
+.star-status.already {
+  color: #2563eb;
+}
+
+.star-status.fail {
+  color: #dc2626;
+}
+
+.star-status.running {
+  color: #d97706;
 }
 </style>

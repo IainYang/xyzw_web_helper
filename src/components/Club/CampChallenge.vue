@@ -32,6 +32,18 @@
 
         <NButton
           size="small"
+          type="primary"
+          class="action-btn war-attack-btn"
+          @click="openWarAttack"
+        >
+          <template #icon>
+            <n-icon><FlameOutline /></n-icon>
+          </template>
+          攻打
+        </NButton>
+
+        <NButton
+          size="small"
           :disabled="loading"
           :loading="loading"
           @click="fetchCampChallengeData"
@@ -414,7 +426,7 @@
               'is-alive': !item.defeated,
               'is-mirror': item.mirror,
             }"
-            @click="openDuelModal(item)"
+            @click="openWarPreview(item)"
           >
             <!-- 卡片顶部据点编号与状态印章 -->
             <div class="card-header-bar">
@@ -477,20 +489,50 @@
                   <NTag size="tiny" :bordered="false" type="info">
                     {{ item.lineupType || "常规阵容" }}
                   </NTag>
+                  <NTag
+                    size="tiny"
+                    :bordered="false"
+                    class="jade-tag"
+                    :style="{
+                      color: '#fff',
+                      background: jadeColor(item.slot),
+                      marginLeft: '4px',
+                    }"
+                    :title="`攻破可得 ${jadeScore(item.slot).simple}/${jadeScore(item.slot).hard}/${jadeScore(item.slot).hell} 分（简单/困难/炼狱）`"
+                  >
+                    {{ jadeScore(item.slot).jade }}
+                    {{ jadeScore(item.slot).max }}分
+                  </NTag>
                 </div>
               </div>
             </div>
 
             <!-- 卡片底部：交战统计与操作引导 -->
             <div class="card-footer-bar">
-              <div class="combat-stat-text">
-                遭遇 <span class="num">{{ item.challengeCnt || 0 }}</span> 次 |
-                防守成功
+              <div class="combat-stat-text" :title="`累计被攻击 ${WAR_ATTACKS_TO_BREAK} 次即攻破`">
+                遭遇
+                <span class="num">{{ item.challengeCnt || 0 }}</span
+                >/{{ WAR_ATTACKS_TO_BREAK }} 次 | 防守成功
                 <span class="num error">{{ item.failCnt || 0 }}</span>
                 次
               </div>
               <div class="card-action-hint">
-                <span>战报流水</span>
+                <NButton
+                  v-if="selectedSide === 'opponent' && !item.defeated"
+                  size="tiny"
+                  type="primary"
+                  class="map-attack-btn"
+                  :loading="warAttackingKey === item.id"
+                  :disabled="warAttacking || warAutoRunning"
+                  @click.stop="attackMapItem(item)"
+                >
+                  ⚔ 攻击
+                </NButton>
+                <span
+                  class="map-record-link"
+                  @click.stop="openDuelModal(item)"
+                  >战报</span
+                >
               </div>
             </div>
           </div>
@@ -1256,6 +1298,312 @@
         </n-tabs>
       </div>
     </n-modal>
+
+    <!-- 手动攻打弹窗（营地挑战 / 俱乐部篝火） -->
+    <n-modal
+      v-model:show="warAttackOpen"
+      preset="card"
+      title="营地挑战 · 攻打"
+      :style="{ width: '780px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      :mask-closable="!warAttacking && !warAutoRunning"
+      :closable="!warAttacking && !warAutoRunning"
+    >
+      <template #header-extra>
+        <div class="war-privilege">
+          <span class="war-privilege-label">通行证</span>
+          <n-radio-group
+            :value="warPrivilegeMode"
+            size="small"
+            @update:value="changeWarPrivilegeMode"
+          >
+            <n-radio-button value="auto">自动</n-radio-button>
+            <n-radio-button value="on">已开通</n-radio-button>
+            <n-radio-button value="off">未开通</n-radio-button>
+          </n-radio-group>
+        </div>
+      </template>
+
+      <div class="war-attack">
+        <div class="war-counters">
+          <div class="war-counter">
+            <div class="war-counter-head">
+              <span>今日攻击</span>
+              <strong>{{ warAttackUsed }} / {{ warLimits.attack }}</strong>
+            </div>
+            <n-progress
+              type="line"
+              :height="8"
+              :percentage="
+                Math.min(
+                  100,
+                  Math.round((warAttackUsed / warLimits.attack) * 100),
+                )
+              "
+              :show-indicator="false"
+            />
+            <span class="war-counter-hint">剩余 {{ warAttackLeft }} 次</span>
+          </div>
+          <div class="war-counter">
+            <div class="war-counter-head">
+              <span>今日成功</span>
+              <strong>{{ warSuccessUsed }} / {{ warLimits.success }}</strong>
+            </div>
+            <n-progress
+              type="line"
+              :height="8"
+              status="success"
+              :percentage="
+                Math.min(
+                  100,
+                  Math.round((warSuccessUsed / warLimits.success) * 100),
+                )
+              "
+              :show-indicator="false"
+            />
+            <span class="war-counter-hint">剩余 {{ warSuccessLeft }} 次成功</span>
+          </div>
+        </div>
+
+        <n-alert
+          v-if="warSuccessFull"
+          type="success"
+          :bordered="false"
+          style="margin: 12px 0"
+        >
+          今日成功次数已用完（{{ warSuccessUsed }}/{{
+            warLimits.success
+          }}），不能再攻打。
+        </n-alert>
+        <n-alert
+          v-else-if="warAttackLeft <= 0"
+          type="warning"
+          :bordered="false"
+          style="margin: 12px 0"
+        >
+          今日攻击次数已用完（{{ warAttackUsed }}/{{ warLimits.attack }}）。
+        </n-alert>
+
+        <div class="war-actions">
+          <NButton size="small" :loading="warLoading" @click="loadWarAttackData()">
+            刷新次数
+          </NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :loading="warAttacking"
+            :disabled="
+              !warCanAttack || !warSelectedTarget || warSelectedTarget.defeated
+            "
+            @click="attackSelected"
+          >
+            攻击选中目标
+          </NButton>
+          <NButton
+            size="small"
+            type="warning"
+            :loading="warAutoRunning"
+            :disabled="!warCanAttack"
+            @click="autoAttack"
+          >
+            自动打满成功次数
+          </NButton>
+          <NButton
+            v-if="warAutoRunning"
+            size="small"
+            type="error"
+            @click="stopWarAuto"
+          >
+            停止
+          </NButton>
+        </div>
+
+        <div class="war-targets">
+          <div class="war-targets-head">
+            <span>
+              可选据点<span v-if="warTodayOppName">（今日对手：{{ warTodayOppName }}）</span
+              >：{{ warTargets.filter((t) => !t.defeated).length }}
+              个未攻破 / 共 {{ warTargets.length }} 个
+            </span>
+            <span class="war-targets-hint">
+              按战力升序排列，点一下选中
+            </span>
+          </div>
+          <div class="war-target-list">
+            <div
+              v-for="t in warTargets"
+              :key="t.key"
+              class="war-target-row"
+              :class="{ active: t.key === warSelectedKey, defeated: t.defeated }"
+              @click="!t.defeated && (warSelectedKey = t.key)"
+            >
+              <span class="war-target-oppo">{{ t.oppoName }}</span>
+              <span class="war-target-name">{{ t.name }}</span>
+              <span class="war-target-power">{{ formatPower(t.power) }}</span>
+              <NTag v-if="t.defeated" size="tiny" type="success" :bordered="false">
+                已击败
+              </NTag>
+              <NTag v-else size="tiny" type="info" :bordered="false">
+                据点 #{{ t.nodeId }} · {{ jadeScore(t.nodeId).jade }}
+                {{ jadeScore(t.nodeId).max }}分
+              </NTag>
+            </div>
+            <n-empty
+              v-if="!warTargets.length"
+              size="small"
+              description="没有可攻击的据点（今日无比赛或数据未就绪）"
+            />
+          </div>
+        </div>
+
+        <div class="war-log">
+          <div
+            v-for="(item, idx) in warLogs"
+            :key="idx"
+            class="war-log-row"
+            :class="item.type"
+          >
+            <span class="war-log-time">{{ item.time }}</span>
+            <span>{{ item.text }}</span>
+          </div>
+        </div>
+      </div>
+    </n-modal>
+
+    <!-- 据点预览：点沙盘卡片打开，先看对方布阵再决定打不打 -->
+    <n-modal
+      v-model:show="warPreviewOpen"
+      preset="card"
+      :title="`据点预览 · ${warPreviewItem?.name || ''}`"
+      :style="{ width: '700px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+    >
+      <template #header-extra>
+        <span v-if="warPreviewItem" class="player-id">
+          <NTag
+            v-if="warPreviewItem.mirror"
+            size="small"
+            type="warning"
+            round
+            :bordered="false"
+            style="margin-right: 8px"
+          >
+            镜像据点
+          </NTag>
+          #{{ warPreviewItem.slot }} 据点 | ID: {{ warPreviewItem.id }}
+        </span>
+      </template>
+
+      <div v-if="warPreviewItem" class="war-preview">
+        <div class="war-preview-head">
+          <NAvatar
+            round
+            :size="54"
+            :src="warPreviewItem.headImg || '/icons/xiaoyugan.png'"
+          />
+          <div class="war-preview-info">
+            <h3>
+              {{ warPreviewItem.name }}
+              <NTag size="tiny" :bordered="false" type="info">
+                {{ warPreviewItem.lineupType || "常规阵容" }}
+              </NTag>
+              <NTag
+                v-if="warPreviewItem.defeated"
+                size="tiny"
+                type="success"
+                :bordered="false"
+              >
+                已攻破
+              </NTag>
+            </h3>
+            <p>
+              战力 {{ formatPower(warPreviewItem.power) }} | 红淬
+              {{ warPreviewItem.redQuench || 0 }} | 玩具
+              {{ warPreviewItem.toyName || "无" }}
+            </p>
+            <p>
+              今日遭遇 {{ warPreviewItem.challengeCnt || 0 }} 次 | 防守成功
+              {{ warPreviewItem.failCnt || 0 }} 次 | 破防进度
+              {{ Math.min(warPreviewItem.challengeCnt || 0, WAR_ATTACKS_TO_BREAK) }}/{{ WAR_ATTACKS_TO_BREAK }} 刀
+            </p>
+            <p class="war-preview-score">
+              <span
+                class="jade-dot"
+                :style="{ background: jadeColor(warPreviewItem.slot) }"
+              />
+              {{ jadeScore(warPreviewItem.slot).jade }}：
+              攻破得
+              <b>{{ jadeScore(warPreviewItem.slot).simple }}</b> /
+              <b>{{ jadeScore(warPreviewItem.slot).hard }}</b> /
+              <b>{{ jadeScore(warPreviewItem.slot).hell }}</b>
+              分（简单 / 困难 / 炼狱），最高
+              <b>{{ jadeScore(warPreviewItem.slot).max }}</b> 分
+            </p>
+          </div>
+        </div>
+
+        <div class="war-preview-lineup">
+          <div class="war-preview-subtitle">对方布阵（1~5 号位）</div>
+          <div v-if="warPreviewLoading" class="war-preview-loading">
+            <n-spin size="small">
+              <template #description>正在读取对方阵容…</template>
+            </n-spin>
+          </div>
+          <div v-else-if="warPreviewHeroes.length" class="war-preview-heroes">
+            <div
+              v-for="hero in warPreviewHeroes"
+              :key="hero.slotIndex"
+              class="war-preview-hero"
+            >
+              <span class="war-hero-slot">{{ hero.slotIndex }}号位</span>
+              <strong class="war-hero-name">{{ hero.heroName }}</strong>
+              <span class="war-hero-red">{{ hero.red }}红</span>
+            </div>
+          </div>
+          <n-empty
+            v-else
+            size="small"
+            description="暂无布阵数据（镜像据点或对方未出战）"
+          />
+        </div>
+
+        <div class="war-preview-counts">
+          <span>
+            今日攻击 <b>{{ warAttackUsed }}/{{ warLimits.attack }}</b>
+          </span>
+          <span>
+            今日成功 <b>{{ warSuccessUsed }}/{{ warLimits.success }}</b>
+          </span>
+          <span v-if="warSuccessFull" class="war-preview-full">
+            成功次数已用完，不能再攻打
+          </span>
+          <span v-else-if="warAttackLeft <= 0" class="war-preview-full">
+            今日攻击次数已用完
+          </span>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="war-preview-footer">
+          <NButton size="small" @click="openDuelModal(warPreviewItem)">
+            战报流水
+          </NButton>
+          <div class="war-preview-spacer" />
+          <NButton size="small" @click="warPreviewOpen = false">关闭</NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :disabled="!warPreviewCanAttack"
+            :loading="warAttacking"
+            @click="attackPreviewTarget"
+          >
+            攻击此据点
+          </NButton>
+        </div>
+      </template>
+    </n-modal>
   </div>
 </template>
 
@@ -1278,6 +1626,18 @@ import html2canvas from "html2canvas";
 import { NAvatar, NButton, NSelect, NTag, useMessage } from "naive-ui";
 import { computed, h, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import {
+  buildWarBattleTeam,
+  detectWarPrivilege,
+  JADE_COLOR,
+  WAR_ATTACKS_TO_BREAK,
+  WAR_EXTRA_ATTACK,
+  WAR_EXTRA_SUCCESS,
+  WAR_MAX_ATTACK,
+  WAR_MAX_SUCCESS,
+  warSlotScore,
+  warSlotType,
+} from "@/utils/clubWarLimits";
 import {
   formatWeapon,
   getLineupType,
@@ -3500,6 +3860,571 @@ onMounted(() => {
     fetchCampChallengeData();
   }
 });
+
+// ===================== 手动攻打（营地挑战 / 俱乐部篝火） =====================
+/**
+ * 每日上限来自游戏配置 ClubWarConstantConf（见 utils/clubWarLimits.js）：
+ *   10 次攻击 / 3 次成功；通行证 +5 次 / +2 次 → 15 次 / 5 次。
+ * 成功次数用满后服务器不再允许出刀，所以前端直接禁用按钮。
+ */
+/** 战斗开放时间（matchDayBattleTime 36000~79200 → 10:00~22:00） */
+const WAR_OPEN_HOUR = 10;
+const WAR_CLOSE_HOUR = 22;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const warAttackOpen = ref(false);
+const warLoading = ref(false);
+const warAttacking = ref(false);
+const warAutoRunning = ref(false);
+const warStopFlag = ref(false);
+const warSelectedKey = ref("");
+const warAttackUsed = ref(0);
+const warSuccessUsed = ref(0);
+const warPrivilegeDetected = ref(false);
+/** 次数是否已从服务器读过（没开过攻打弹窗就直接点沙盘时兜底拉一次） */
+const warCountsLoaded = ref(false);
+/** 今日对手俱乐部名（弹窗提示用） */
+const warTodayOppName = ref("");
+/** 通行证：auto=按接口自动识别，on/off=手动指定（识别不到时用） */
+const warPrivilegeMode = ref<"auto" | "on" | "off">("auto");
+const warLogs = ref<{ time: string; text: string; type: string }[]>([]);
+const warTargets = ref<
+  {
+    key: string;
+    oppoKey: string;
+    oppoName: string;
+    nodeId: string;
+    roleId: number;
+    name: string;
+    power: number;
+    defeated: boolean;
+    challengeCnt: number;
+    failCnt: number;
+  }[]
+>([]);
+
+/** 营地攻击次数是按 YYMMDD 记的（与 siege.attackMap 的 key 一致） */
+const warTodayKey = () => {
+  const d = new Date();
+  return `${String(d.getFullYear()).slice(-2)}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const warPrivilege = computed(() => {
+  if (warPrivilegeMode.value === "on") return true;
+  if (warPrivilegeMode.value === "off") return false;
+  return warPrivilegeDetected.value;
+});
+
+const warLimits = computed(() => ({
+  attack: WAR_MAX_ATTACK + (warPrivilege.value ? WAR_EXTRA_ATTACK : 0),
+  success: WAR_MAX_SUCCESS + (warPrivilege.value ? WAR_EXTRA_SUCCESS : 0),
+}));
+
+/** 当前段位（决定据点得分档位，来自 ClubWarDanConf） */
+const warCurrentDan = computed(() => Number((weeklyStats.value as any)?.dan || 0));
+
+/**
+ * 某据点的玉色与可得分数。
+ * @param {number|string} slot 据点序号
+ * @returns {{jade: string, max: number, simple: number, hard: number, hell: number, slotType: number}}
+ *   玉色名称、三档难度分数与最高分
+ */
+const jadeScore = (slot: any) =>
+  warSlotScore({
+    dan: warCurrentDan.value,
+    slot,
+    privilege: warPrivilege.value,
+  });
+
+/** 玉色标签配色 */
+const jadeColor = (slot: any) =>
+  JADE_COLOR[warSlotType(slot)] || "#c99a2e";
+
+const warAttackLeft = computed(() =>
+  Math.max(0, warLimits.value.attack - warAttackUsed.value),
+);
+const warSuccessLeft = computed(() =>
+  Math.max(0, warLimits.value.success - warSuccessUsed.value),
+);
+const warSuccessFull = computed(() => warSuccessLeft.value <= 0);
+const warInBattleHours = () => {
+  const h = new Date().getHours();
+  return h >= WAR_OPEN_HOUR && h < WAR_CLOSE_HOUR;
+};
+const warCanAttack = computed(
+  () =>
+    !warAttacking.value &&
+    !warAutoRunning.value &&
+    !warSuccessFull.value &&
+    warAttackLeft.value > 0,
+);
+const warSelectedTarget = computed(
+  () => warTargets.value.find((t) => t.key === warSelectedKey.value) || null,
+);
+
+const pushWarLog = (text: string, type: "info" | "success" | "error" | "warning" = "info") => {
+  warLogs.value.unshift({
+    time: new Date().toLocaleTimeString(),
+    text,
+    type,
+  });
+  if (warLogs.value.length > 60) warLogs.value.length = 60;
+};
+
+/** 通行证开关按账号存本地，识别不准时用户手动指定后长期生效 */
+const warPrivilegeStoreKey = () =>
+  `camp-war-privilege:${tokenStore.selectedToken?.id || "none"}`;
+
+const loadWarPrivilegeMode = () => {
+  const saved = localStorage.getItem(warPrivilegeStoreKey());
+  warPrivilegeMode.value = saved === "on" || saved === "off" ? saved : "auto";
+};
+
+const changeWarPrivilegeMode = (mode: "auto" | "on" | "off") => {
+  warPrivilegeMode.value = mode;
+  localStorage.setItem(warPrivilegeStoreKey(), mode);
+};
+
+/** 确保该账号的 WS 连接可用（页面其它数据也是走这条连接） */
+const ensureWarConnection = async (tokenId: string) => {
+  const conn = (tokenStore as any).wsConnections?.[tokenId];
+  if (conn?.status === "connected") return;
+  const token =
+    tokenStore.tokens?.find((t: any) => t.id === tokenId) ||
+    tokenStore.selectedToken;
+  if (!token) throw new Error("未找到 Token");
+  await tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl);
+  if ((tokenStore as any).wsConnections?.[tokenId]?.status !== "connected") {
+    throw new Error("WebSocket 连接失败");
+  }
+};
+
+/** 取竞技场阵容（与批量任务一致：daily-settings 里的 arenaFormation，默认 1） */
+const buildWarTeamSetParams = async (tokenId: string) => {
+  const [presetRes, roleRes] = await Promise.all([
+    tokenStore.sendMessageWithPromise(tokenId, "presetteam_getinfo", {}, 5000),
+    tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 10000),
+  ]);
+  const lordWeaponId = (roleRes as any)?.role?.lordWeaponId || 0;
+
+  // 备用阵容：日常设置里给竞技场配的那套（仅当 useTeamId 取不到时用）
+  let arenaFormation = 1;
+  try {
+    const raw = localStorage.getItem(`daily-settings:${tokenId}`);
+    const parsed = Number(JSON.parse(raw || "{}")?.arenaFormation);
+    if (parsed > 0) arenaFormation = parsed;
+  } catch {
+    /* 读不到就用 1 */
+  }
+
+  // 关键：优先用游戏里当前生效的阵容（useTeamId），别再固定拿竞技场阵容，
+  // 否则会出现「游戏里手动能打赢、助手打输」
+  const { battleTeam, usedFormation } = buildWarBattleTeam(
+    presetRes,
+    arenaFormation,
+  );
+  if (!Object.keys(battleTeam).length) {
+    throw new Error("没有可用的预置阵容，请先在游戏里配好上阵阵容");
+  }
+  return { lordWeaponId, petUId: "", battleTeam, usedFormation };
+};
+
+/** 读取今日次数与可攻击据点 */
+const loadWarAttackData = async (silent = false) => {
+  const tokenId = tokenStore.selectedToken?.id;
+  if (!tokenId) {
+    message.warning("请先选择 Token");
+    return;
+  }
+  if (!silent) warLoading.value = true;
+  try {
+    await ensureWarConnection(tokenId);
+    const [clubRes, roleRes] = await Promise.all([
+      tokenStore.sendMessageWithPromise(tokenId, "club_getinfo", {}, 8000),
+      tokenStore
+        .sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 10000)
+        .catch(() => null),
+    ]);
+    const siege = (clubRes as any)?.siege || {};
+    const today = (siege.attackMap || {})[warTodayKey()] || {};
+    warAttackUsed.value = Number(today.attackCnt || 0);
+    warSuccessUsed.value = Number(today.aSuccessCnt || 0);
+    warPrivilegeDetected.value = detectWarPrivilege(clubRes, roleRes);
+    warCountsLoaded.value = true;
+
+    // 只能打「今日」的对手俱乐部：oppoMap 的 key 是星期几（0=周日），
+    // 其它比赛日的俱乐部当天不可攻打，列表里不能出现
+    const todayWeekday = new Date().getDay();
+    const oppoMap = (clubRes as any)?.club?.oppoMap || {};
+    const todayOppo = oppoMap[String(todayWeekday)] || null;
+    warTodayOppName.value = todayOppo?.name || "";
+    const list: typeof warTargets.value = [];
+    if (todayOppo) {
+      for (const [nodeId, defender] of Object.entries<any>(
+        todayOppo?.defenders || {},
+      )) {
+        list.push({
+          key: `today-${nodeId}`,
+          oppoKey: String(todayWeekday),
+          oppoName: todayOppo?.name || "今日对手",
+          nodeId: String(nodeId),
+          roleId: Number(defender?.roleId || 0),
+          name: defender?.name || "未知",
+          power: Number(defender?.power || 0),
+          defeated: Boolean(defender?.defeated),
+          challengeCnt: Number(defender?.challengeCnt || 0),
+          failCnt: Number(defender?.failCnt || 0),
+        });
+      }
+    } else if (!silent) {
+      pushWarLog("今日没有匹配的比赛日对手（oppoMap 里没有今天）", "warning");
+    }
+    list.sort(
+      (a, b) => Number(a.defeated) - Number(b.defeated) || a.power - b.power,
+    );
+    warTargets.value = list;
+    if (
+      !warSelectedKey.value ||
+      !list.some((t) => t.key === warSelectedKey.value && !t.defeated)
+    ) {
+      warSelectedKey.value = list.find((t) => !t.defeated)?.key || "";
+    }
+    if (!silent) {
+      pushWarLog(
+        `今日已攻击 ${warAttackUsed.value}/${warLimits.value.attack}，已成功 ${warSuccessUsed.value}/${warLimits.value.success}`,
+        "info",
+      );
+    }
+  } catch (error: any) {
+    pushWarLog(`读取营地数据失败：${error?.message || error}`, "error");
+  } finally {
+    warLoading.value = false;
+  }
+};
+
+const openWarAttack = async () => {
+  warLogs.value = [];
+  warAttackOpen.value = true;
+  loadWarPrivilegeMode();
+  if (!warInBattleHours()) {
+    pushWarLog(
+      `当前不在战斗时间（${WAR_OPEN_HOUR}:00-${WAR_CLOSE_HOUR}:00），出刀可能失败`,
+      "warning",
+    );
+  }
+  await loadWarAttackData();
+};
+
+/**
+ * 出刀一次（只负责发请求，不判断胜负 / 攻破）。
+ * @param {any} target 目标据点
+ * @returns {Promise<{curHP: number|null, rewardNum: number, raw: any}>} 对方剩余血量与原始响应
+ */
+const attackOnce = async (target: any) => {
+  const tokenId = tokenStore.selectedToken?.id;
+  if (!tokenId) throw new Error("未选择 Token");
+  await ensureWarConnection(tokenId);
+  const { usedFormation, ...teamSetParams } =
+    await buildWarTeamSetParams(tokenId);
+  pushWarLog(
+    `使用阵容${usedFormation}（${Object.values(teamSetParams.battleTeam).join(", ")}）`,
+    "info",
+  );
+  await tokenStore.sendMessageWithPromise(
+    tokenId,
+    "club_gettargetteam",
+    { targetId: target.roleId },
+    5000,
+  );
+  const res: any = await tokenStore.sendMessageWithPromise(
+    tokenId,
+    "club_attack",
+    {
+      nodeId: Number(target.nodeId),
+      targetId: target.roleId,
+      challengeCnt: target.challengeCnt || 0,
+      failCnt: target.failCnt || 0,
+      useItem: false,
+      teamSetParams,
+    },
+    15000,
+  );
+  const rawHP = res?.battleData?.result?.accept?.ext?.curHP;
+  const curHP = Number.isFinite(Number(rawHP)) ? Number(rawHP) : null;
+  const rewardNum = Array.isArray(res?.reward) ? res.reward.length : 0;
+  return { curHP, rewardNum, raw: res };
+};
+
+/**
+ * 出一刀 + 立刻拉真值，判断这一刀是胜是负、据点有没有被攻破。
+ *
+ * 关键：**胜利 ≠ 攻破**。一个据点要累计被打满若干次（真机实测 5 次）才算攻破，
+ * 打赢一刀只是打掉对方一条血，卡片不能直接标「已攻破」，否则就再也点不了。
+ * 所以这里不把 curHP 当胜负，而是对比 club_getinfo 里该据点的 failCnt：
+ *   failCnt（防守成功次数）没增加 → 这一刀打穿了；增加了 → 这一刀输了。
+ * @param {any} target 目标据点（必须来自最新一次 club_getinfo）
+ * @param {any} [item] 沙盘卡片，用于回写挑战次数 / 攻破状态
+ * @returns {Promise<{win: boolean, defeated: boolean, curHP: number|null}>} 胜负与是否已攻破
+ */
+const executeWarAttack = async (target: any, item?: any) => {
+  const beforeFail = Number(target.failCnt || 0);
+  const { curHP, rewardNum } = await attackOnce(target);
+  // 每刀之后都拉真值：次数、成功数、据点状态一律以此为准
+  await loadWarAttackData(true);
+  const after = warTargets.value.find(
+    (t) => Number(t.roleId) === Number(target.roleId),
+  );
+  const afterFail = after ? Number(after.failCnt || 0) : beforeFail;
+  const win = after ? afterFail === beforeFail : curHP === 0;
+  const defeated = after ? Boolean(after.defeated) : curHP === 0;
+  if (item) {
+    item.defeated = defeated;
+    if (after) {
+      item.challengeCnt = after.challengeCnt;
+      item.failCnt = after.failCnt;
+    }
+  }
+  pushWarLog(
+    `${win ? "打穿一刀" : "出刀失败"}：${target.oppoName || "敌方"} - ${target.name}，对方剩余血量 ${curHP ?? "未知"}${defeated ? "（已攻破）" : ""}${rewardNum ? `，得 ${rewardNum} 个奖励` : ""}（今日 ${warAttackUsed.value}/${warLimits.value.attack} 次，成功 ${warSuccessUsed.value}/${warLimits.value.success}）`,
+    win ? "success" : "warning",
+  );
+  return { win, defeated, curHP };
+};
+
+/** 攻击当前选中的据点（弹窗列表） */
+const attackSelected = async () => {
+  const selected = warSelectedTarget.value;
+  if (!selected) {
+    message.warning("请先选择一个据点");
+    return;
+  }
+  if (!(await ensureWarBudget())) return;
+  // 用刷新后的真值（challengeCnt / failCnt / nodeId）
+  const fresh =
+    warTargets.value.find(
+      (t) => Number(t.roleId) === Number(selected.roleId),
+    ) || selected;
+  if (fresh.defeated) {
+    message.warning("该据点已被攻破，换一个吧");
+    return;
+  }
+  warAttacking.value = true;
+  try {
+    const { win, defeated } = await executeWarAttack(fresh);
+    message[win ? "success" : "warning"](
+      `${win ? "打穿一刀" : "出刀失败"}：${fresh.name}${defeated ? "（已攻破）" : ""}（成功 ${warSuccessUsed.value}/${warLimits.value.success}）`,
+    );
+  } catch (error: any) {
+    const code = error?.code ? `[${error.code}] ` : "";
+    const reason = error?.hint || error?.message || String(error);
+    pushWarLog(`攻击失败：${code}${reason}`, "error");
+    message.error(`攻击失败：${code}${reason}`);
+    await loadWarAttackData(true);
+  } finally {
+    warAttacking.value = false;
+  }
+};
+
+/**
+ * 自动打：在成功次数用完前，自动挑未攻破且战力最低的据点出手。
+ * 注意：批量任务里的「自动打」是打宠物（club_attackmonster，保底位），
+ * 这里走的是真实据点 club_attack，两者不要混用。
+ */
+const autoAttack = async () => {
+  if (warSuccessFull.value) {
+    message.warning("今日成功次数已用完");
+    return;
+  }
+  warAutoRunning.value = true;
+  warStopFlag.value = false;
+  try {
+    while (!warStopFlag.value) {
+      if (warSuccessFull.value) {
+        pushWarLog("成功次数已用完，停止自动攻击", "success");
+        break;
+      }
+      if (warAttackLeft.value <= 0) {
+        pushWarLog("今日攻击次数已用完，停止自动攻击", "warning");
+        break;
+      }
+      const target = warTargets.value.find((t) => !t.defeated);
+      if (!target) {
+        pushWarLog("没有可攻击的据点了（已全部攻破）", "warning");
+        break;
+      }
+      await executeWarAttack(target);
+      await sleep(1200);
+    }
+  } catch (error: any) {
+    pushWarLog(`自动攻击中断：${error?.message || error}`, "error");
+  } finally {
+    warAutoRunning.value = false;
+    await loadWarAttackData(true);
+  }
+};
+
+const stopWarAuto = () => {
+  warStopFlag.value = true;
+  pushWarLog("已请求停止，本场结束后退出", "warning");
+};
+
+// ===== 沙盘直接攻打 + 对方阵容预览 =====
+const warPreviewOpen = ref(false);
+const warPreviewItem = ref<any>(null);
+const warPreviewHeroes = ref<any[]>([]);
+const warPreviewLoading = ref(false);
+/** 正在攻击的据点（沙盘卡片按钮 loading 用） */
+const warAttackingKey = ref<number | null>(null);
+
+/** 沙盘卡片 → club_attack 需要的目标结构（slot 就是 defenders 的 key，即 nodeId） */
+const mapItemToTarget = (item: any) => ({
+  key: `map-${item.slot}-${item.id}`,
+  oppoKey: "current",
+  oppoName: item.legionName || "敌方俱乐部",
+  nodeId: String(item.slot),
+  roleId: Number(item.id),
+  name: item.name,
+  power: Number(item.power || 0),
+  defeated: Boolean(item.defeated),
+  challengeCnt: Number(item.challengeCnt || 0),
+  failCnt: Number(item.failCnt || 0),
+});
+
+/** 出刀前的统一校验：次数、成功上限、战斗时间 */
+const ensureWarBudget = async () => {
+  // 每次出刀前都拉一次真实次数：可能在游戏里手动打过、或别的端打过，缓存不可信
+  await loadWarAttackData(true);
+  if (warSuccessFull.value) {
+    message.warning(
+      `今日成功次数已用完（${warSuccessUsed.value}/${warLimits.value.success}）`,
+    );
+    return false;
+  }
+  if (warAttackLeft.value <= 0) {
+    message.warning(
+      `今日攻击次数已用完（${warAttackUsed.value}/${warLimits.value.attack}）`,
+    );
+    return false;
+  }
+  if (!warInBattleHours()) {
+    message.warning(
+      `不在战斗时间（${WAR_OPEN_HOUR}:00-${WAR_CLOSE_HOUR}:00）`,
+    );
+    return false;
+  }
+  return true;
+};
+
+const warPreviewCanAttack = computed(() => {
+  const item = warPreviewItem.value;
+  return (
+    Boolean(item) &&
+    selectedSide.value === "opponent" &&
+    !item?.defeated &&
+    !warSuccessFull.value &&
+    warAttackLeft.value > 0 &&
+    !warAttacking.value &&
+    !warAutoRunning.value
+  );
+});
+
+/**
+ * 对沙盘里的某个据点出刀。
+ * @param item 沙盘卡片（敌方成员）
+ */
+const runMapAttack = async (item: any) => {
+  if (selectedSide.value !== "opponent") {
+    message.warning("只能攻击敌方据点");
+    return;
+  }
+  // 只能打今日的对阵俱乐部：沙盘可以切到别的比赛日查看，但那些俱乐部今天不能打
+  if (Number(selectedMatchDay.value) !== new Date().getDay()) {
+    message.warning("只能攻打今日对手，请先把沙盘切到「今天」");
+    return;
+  }
+  if (item.defeated) {
+    message.warning("该据点已被攻破，换一个吧");
+    return;
+  }
+  if (!(await ensureWarBudget())) return;
+
+  // 用刚刚拉到的真值当参数：challengeCnt / failCnt / nodeId 必须是服务端当前值，
+  // 用沙盘卡片上的旧值容易被服务端以「数据已变化」拒掉
+  const fresh = warTargets.value.find(
+    (t) => Number(t.roleId) === Number(item.id),
+  );
+  if (fresh?.defeated) {
+    item.defeated = true;
+    message.warning("该据点已被攻破，换一个吧");
+    return;
+  }
+  const target = fresh
+    ? {
+        ...fresh,
+        key: `map-${item.slot}-${item.id}`,
+        oppoName: item.legionName || fresh.oppoName,
+      }
+    : mapItemToTarget(item);
+
+  warAttacking.value = true;
+  warAttackingKey.value = Number(item.id);
+  try {
+    // 注意：打赢一刀 ≠ 攻破，卡片状态一律以服务器返回的 defeated 为准
+    const { win, defeated } = await executeWarAttack(target, item);
+    message[win ? "success" : "warning"](
+      `${win ? "打穿一刀" : "出刀失败"}：${item.name}${defeated ? "（已攻破）" : ""}（今日 ${warAttackUsed.value}/${warLimits.value.attack} 次，成功 ${warSuccessUsed.value}/${warLimits.value.success}）`,
+    );
+  } catch (error: any) {
+    // 失败原因带错误码，方便判断是次数/上限/参数过期
+    const code = error?.code ? `[${error.code}] ` : "";
+    const reason = error?.hint || error?.message || String(error);
+    pushWarLog(`攻击失败：${code}${reason}`, "error");
+    message.error(`攻击失败：${code}${reason}`);
+    // 出刀失败也要刷新真值：可能次数已被消耗、或成功次数已达上限
+    await loadWarAttackData(true);
+  } finally {
+    warAttacking.value = false;
+    warAttackingKey.value = null;
+  }
+};
+
+const attackMapItem = (item: any) => runMapAttack(item);
+
+const attackPreviewTarget = async () => {
+  if (!warPreviewItem.value) return;
+  await runMapAttack(warPreviewItem.value);
+};
+
+/**
+ * 点沙盘卡片：预览对方阵容（有没有缓存都先展示，缺的话再拉一次真实布阵）
+ * @param item 沙盘卡片
+ */
+const openWarPreview = async (item: any) => {
+  warPreviewItem.value = item;
+  warPreviewOpen.value = true;
+  warPreviewHeroes.value = Array.isArray(item?.heroList)
+    ? [...item.heroList]
+    : [];
+  if (!warCountsLoaded.value) loadWarAttackData(true);
+
+  const tokenId = tokenStore.selectedToken?.id;
+  if (!tokenId || !item?.id) return;
+  if (warPreviewHeroes.value.length && Number(item.power) > 0) return;
+
+  warPreviewLoading.value = true;
+  try {
+    const detail = await fetchMemberRealLineup(tokenId, Number(item.id), item);
+    warPreviewHeroes.value = detail?.heroList || [];
+    if (!Number(item.power) && detail?.power) item.power = detail.power;
+    if (detail?.lineupType) item.lineupType = detail.lineupType;
+    if (detail?.redQuench) item.redQuench = detail.redQuench;
+  } catch {
+    /* 拉不到就展示空状态 */
+  } finally {
+    warPreviewLoading.value = false;
+  }
+};
 </script>
 
 <style scoped>
@@ -4747,5 +5672,295 @@ onMounted(() => {
 .club-rank-score .score-unit {
   font-size: 12px;
   color: #94a3b8;
+}
+
+/* ===== 手动攻打弹窗 ===== */
+.war-privilege {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.war-privilege-label {
+  font-size: 12px;
+  color: var(--text-tertiary, #94a3b8);
+}
+
+.war-attack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.war-counters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.war-counter {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-secondary, rgba(148, 163, 184, 0.08));
+}
+
+.war-counter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+}
+
+.war-counter-head strong {
+  font-size: 16px;
+  color: var(--text-primary, #1f2937);
+}
+
+.war-counter-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-tertiary, #94a3b8);
+}
+
+.war-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.war-targets-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  margin-bottom: 6px;
+}
+
+.war-targets-hint {
+  color: var(--text-tertiary, #94a3b8);
+}
+
+.war-target-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border-light, rgba(148, 163, 184, 0.25));
+  border-radius: 10px;
+}
+
+.war-target-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.7fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-light, rgba(148, 163, 184, 0.16));
+}
+
+.war-target-row:last-child {
+  border-bottom: none;
+}
+
+.war-target-row:hover {
+  background: rgba(99, 102, 241, 0.06);
+}
+
+.war-target-row.active {
+  background: rgba(99, 102, 241, 0.12);
+  box-shadow: inset 3px 0 0 #6366f1;
+}
+
+.war-target-row.defeated {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.war-target-oppo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #64748b);
+}
+
+.war-target-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.war-target-power {
+  color: #f59e0b;
+  font-variant-numeric: tabular-nums;
+}
+
+.war-log {
+  max-height: 130px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-secondary, rgba(148, 163, 184, 0.08));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.war-log-row {
+  display: flex;
+  gap: 8px;
+  color: var(--text-secondary, #64748b);
+}
+
+.war-log-row.success {
+  color: #16a34a;
+}
+
+.war-log-row.warning {
+  color: #d97706;
+}
+
+.war-log-row.error {
+  color: #dc2626;
+}
+
+.war-log-time {
+  color: var(--text-tertiary, #94a3b8);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 沙盘卡片上的攻击按钮 / 战报链接 ===== */
+.card-action-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-record-link {
+  font-size: 12px;
+  color: #6366f1;
+  cursor: pointer;
+}
+
+.map-record-link:hover {
+  text-decoration: underline;
+}
+
+.map-attack-btn {
+  font-weight: 600;
+}
+
+/* ===== 据点预览弹窗 ===== */
+.war-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.war-preview-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.war-preview-info h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.war-preview-info p {
+  margin: 2px 0;
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+}
+
+.war-preview-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  margin-bottom: 8px;
+}
+
+.war-preview-loading {
+  padding: 20px 0;
+  text-align: center;
+}
+
+.war-preview-heroes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.war-preview-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-secondary, rgba(148, 163, 184, 0.1));
+  border: 1px solid var(--border-light, rgba(148, 163, 184, 0.2));
+  text-align: center;
+}
+
+.war-hero-slot {
+  font-size: 11px;
+  color: var(--text-tertiary, #94a3b8);
+}
+
+.war-hero-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.war-hero-red {
+  font-size: 11px;
+  color: #ef4444;
+}
+
+.war-preview-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-secondary, rgba(148, 163, 184, 0.08));
+}
+
+.war-preview-full {
+  color: #dc2626;
+}
+
+.war-preview-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.war-preview-spacer {
+  flex: 1;
+}
+
+/* 玉色小圆点 */
+.jade-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.war-preview-score {
+  color: var(--text-primary, #1f2937);
 }
 </style>

@@ -17,7 +17,7 @@ function readBackendApiKey() {
   try {
     const envPath = path.resolve(__dirname, "render-backend/.env");
     const raw = fs.readFileSync(envPath, "utf8");
-    const match = raw.match(/^\s*API_KEY\s*=\s*(.+?)\s*$/m);
+    const match = raw.match(/^[ \t]*API_KEY[ \t]*=[ \t]*(\S+)/m);
     if (match) return match[1];
   } catch {
     // 没有 .env（比如首次 clone）就退回本地默认值
@@ -206,6 +206,16 @@ export default defineConfig(async () => {
       open: true,
       host: true,
       proxy: {
+        // 跨端同步码：转发到本地 render-backend（只要求登录，不需要 api-key）
+        "/api/sync": {
+          target: "http://127.0.0.1:3001",
+          changeOrigin: true,
+        },
+        // 登录 / 白名单管理：转发到本地 render-backend
+        "/auth": {
+          target: "http://127.0.0.1:3001",
+          changeOrigin: true,
+        },
         // 后台推关：转发到本地 render-backend，x-api-key 自动取 render-backend/.env 的 API_KEY
         "/api/pushing": {
           target: "http://127.0.0.1:3001",
