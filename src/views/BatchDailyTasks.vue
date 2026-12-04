@@ -3330,12 +3330,20 @@ const getCurrentActivityWeek = computed(() => {
 
 const isWeirdTowerActivityOpen = computed(() => {
   if (getCurrentActivityWeek.value !== "黑市周") return false;
-  // 怪异塔比常规周期提前 30 分钟结束：黑市周的周五 11:30 关闭（其余活动仍按 12:00）
+  /**
+   * 怪异塔比常规周期提前 30 分钟关闭：关的是**本轮黑市周结束前**那 30 分钟
+   * （黑市周周 5 12:00 开始 → 下周五 11:30 关）。
+   *
+   * 之前这里只判断「今天是不是周五」，结果把黑市周**开始**的那个周五也当成结束日，
+   * 于是周五 12:00 之后按钮一直是灰的（活动刚开始就点不了）。
+   */
   const now = new Date();
-  if (now.getDay() === 5) {
-    return now.getHours() * 60 + now.getMinutes() < 11 * 60 + 30;
-  }
-  return true;
+  const start = new Date("2025-12-12T12:00:00");
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const cycleMs = 3 * weekMs;
+  const pos = ((now.getTime() - start.getTime()) % cycleMs + cycleMs) % cycleMs;
+  const weekEnd = new Date(now.getTime() - pos + weekMs);
+  return now.getTime() < weekEnd.getTime() - 30 * 60 * 1000;
 });
 
 /**
