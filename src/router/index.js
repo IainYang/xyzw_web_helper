@@ -179,6 +179,12 @@ const my_routes = [
         },
       },
       {
+        path: "payload-test",
+        name: "PayloadBattleTest",
+        meta: { title: "蟠桃战场测试" },
+        component: () => import("@/views/PayloadBattleTest.vue"),
+      },
+      {
         path: "game-custom",
         name: "GameCustom",
         meta: { title: "在线游戏（自建）" },

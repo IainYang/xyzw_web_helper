@@ -347,6 +347,25 @@ export function registerDefaultCommands(reg) {
     .register("nightmare_claimweekreward")
     .register("nightmare_clickturntable")
     .register("nightmare_claimturnrewardtimes")
+    // 蟠桃/盐场战场服实时指令（PR #440 逆向：战场服 = domainName + sid2）
+    .register("payload_enterbf", { bfId: "" })
+    .register("payload_ping", { bfId: "" })
+    .register("payload_setbattleteam", {
+      bfId: "",
+      battleTeam: [],
+      lordWeaponId: 0,
+      petUId: "",
+    })
+    .register("payload_startbattle", { bfId: "", targetId: 0 })
+    .register("payload_startmarch", { bfId: "", carId: 0, path: [] })
+    .register("payload_cancelmarch", { bfId: "" })
+    .register("payload_useskill", { bfId: "", point: 0, skillId: 0 })
+    .register("payload_useitem", { bfId: "", carId: 0 })
+    .register("payload_getteaminfo", { bfId: "", roleId: 0 })
+    .register("payload_startchangepath", { bfId: "" })
+    .register("payload_startpickitem", { bfId: "" })
+    .register("payload_updateflag", { bfId: "" })
+
     // 星级挑战（星级罗盘）
     .register("nmext_claimstarreward")
     .register("nmext_drawturntable", { itemId: 0 })

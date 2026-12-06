@@ -78,6 +78,14 @@
             <span>在线游戏（Cocos）</span>
           </router-link>
           <router-link
+            to="/admin/payload-test"
+            class="nav-item"
+            active-class="active"
+          >
+            <n-icon><GameController /></n-icon>
+            <span>蟠桃战场测试</span>
+          </router-link>
+          <router-link
             to="/admin/game-custom"
             class="nav-item"
             active-class="active"
@@ -256,6 +264,14 @@
         >
           <n-icon><GameController /></n-icon>
           <span>在线游戏（Cocos）</span>
+        </router-link>
+        <router-link
+          to="/admin/payload-test"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
+        >
+          <n-icon><GameController /></n-icon>
+          <span>蟠桃战场测试</span>
         </router-link>
         <router-link
           to="/admin/game-custom"
