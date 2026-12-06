@@ -168,6 +168,26 @@ const my_routes = [
         component: () => import("@/views/Link-Games.vue"),
         meta: { title: "在线游戏", requiresToken: false, linkGames: true },
       },
+      {
+        path: "game-cocos",
+        name: "GameCocos",
+        meta: { title: "在线游戏（Cocos）" },
+        component: () => import("@/views/GameShell.vue"),
+        props: {
+          src: "/webgame/index.html",
+          label: "在线游戏（Cocos 官方启动器）",
+        },
+      },
+      {
+        path: "game-custom",
+        name: "GameCustom",
+        meta: { title: "在线游戏（自建）" },
+        component: () => import("@/views/GameShell.vue"),
+        props: {
+          src: "/webgame-alt/index.html",
+          label: "在线游戏（自建客户端 + 增强插件）",
+        },
+      },
       // 增加自动路由引用
       ...generatedRoutes,
     ],

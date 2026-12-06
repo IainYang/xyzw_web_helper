@@ -149,7 +149,7 @@ export function registerDefaultCommands(reg) {
     .registerHeartbeat()
     // 角色/系统
     .register("role_getroleinfo", {
-      clientVersion: "2.21.2-fa918e1997301834-wx",
+      clientVersion: "2.43.4-a7db1319a3025acb-wx",
       inviteUid: 0,
       platform: "hortor",
       platformExt: "mix",

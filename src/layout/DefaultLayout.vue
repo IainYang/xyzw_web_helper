@@ -70,6 +70,22 @@
             <span>在线游戏</span>
           </router-link>
           <router-link
+            to="/admin/game-cocos"
+            class="nav-item"
+            active-class="active"
+          >
+            <n-icon><GameController /></n-icon>
+            <span>在线游戏（Cocos）</span>
+          </router-link>
+          <router-link
+            to="/admin/game-custom"
+            class="nav-item"
+            active-class="active"
+          >
+            <n-icon><GameController /></n-icon>
+            <span>在线游戏（自建）</span>
+          </router-link>
+          <router-link
             to="/admin/message-test"
             class="nav-item"
             active-class="active"
@@ -232,6 +248,22 @@
         >
           <n-icon><GameController /></n-icon>
           <span>在线游戏</span>
+        </router-link>
+        <router-link
+          to="/admin/game-cocos"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
+        >
+          <n-icon><GameController /></n-icon>
+          <span>在线游戏（Cocos）</span>
+        </router-link>
+        <router-link
+          to="/admin/game-custom"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
+        >
+          <n-icon><GameController /></n-icon>
+          <span>在线游戏（自建）</span>
         </router-link>
         <router-link
           to="/admin/message-test"

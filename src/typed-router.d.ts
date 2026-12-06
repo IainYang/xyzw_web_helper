@@ -28,6 +28,7 @@ declare module 'vue-router/auto-routes' {
     '/GameMultiPlayer': RouteRecordInfo<'/GameMultiPlayer', '/GameMultiPlayer', Record<never, never>, Record<never, never>>,
     '/GamePlayer': RouteRecordInfo<'/GamePlayer', '/GamePlayer', Record<never, never>, Record<never, never>>,
     '/GameRoles': RouteRecordInfo<'/GameRoles', '/GameRoles', Record<never, never>, Record<never, never>>,
+    '/GameShell': RouteRecordInfo<'/GameShell', '/GameShell', Record<never, never>, Record<never, never>>,
     '/Home': RouteRecordInfo<'/Home', '/Home', Record<never, never>, Record<never, never>>,
     '/LegionWar': RouteRecordInfo<'/LegionWar', '/LegionWar', Record<never, never>, Record<never, never>>,
     '/Link-Games': RouteRecordInfo<'/Link-Games', '/Link-Games', Record<never, never>, Record<never, never>>,

@@ -194,6 +194,23 @@ export default defineConfig(async () => {
     },
   ].filter(Boolean);
 
+  // public/webgame/ 是 pages.dev 那个 H5 客户端的本地镜像：
+  // 目录访问（/webgame/）会被 SPA fallback 抢走，这里显式指到自己的 index.html
+  plugins.push({
+    name: "serve-webgame-index",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === "/webgame" || req.url === "/webgame/") {
+          req.url = "/webgame/index.html";
+        }
+        if (req.url === "/webgame-alt" || req.url === "/webgame-alt/") {
+          req.url = "/webgame-alt/index.html";
+        }
+        next();
+      });
+    },
+  });
+
   return {
     plugins,
     resolve: {
