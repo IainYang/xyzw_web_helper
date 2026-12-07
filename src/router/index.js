@@ -179,6 +179,12 @@ const my_routes = [
         },
       },
       {
+        path: "star-team-lab",
+        name: "StarTeamLab",
+        meta: { title: "星级组队实验台" },
+        component: () => import("@/views/StarTeamLab.vue"),
+      },
+      {
         path: "payload-test",
         name: "PayloadBattleTest",
         meta: { title: "蟠桃战场测试" },

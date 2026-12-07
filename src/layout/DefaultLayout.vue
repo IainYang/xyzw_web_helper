@@ -78,6 +78,14 @@
             <span>在线游戏（Cocos）</span>
           </router-link>
           <router-link
+            to="/admin/star-team-lab"
+            class="nav-item"
+            active-class="active"
+          >
+            <n-icon><GameController /></n-icon>
+            <span>星级组队实验台</span>
+          </router-link>
+          <router-link
             to="/admin/payload-test"
             class="nav-item"
             active-class="active"
@@ -264,6 +272,14 @@
         >
           <n-icon><GameController /></n-icon>
           <span>在线游戏（Cocos）</span>
+        </router-link>
+        <router-link
+          to="/admin/star-team-lab"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
+        >
+          <n-icon><GameController /></n-icon>
+          <span>星级组队实验台</span>
         </router-link>
         <router-link
           to="/admin/payload-test"

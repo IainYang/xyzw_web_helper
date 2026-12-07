@@ -1,0 +1,561 @@
+<script setup>
+import {
+  NButton,
+  NCheckbox,
+  NEmpty,
+  NInput,
+  NSpace,
+  NTag,
+} from "naive-ui";
+import { computed, onMounted, ref } from "vue";
+import { gameTokens, useTokenStore } from "@/stores/tokenStore";
+
+/**
+ * 星级挑战（功德簿）组队实验台
+ *
+ * 协议来自 2026-12-03 实机抓包（teamCfgId = 7）：
+ *   matchteam_getroleteaminfo { roleID }   → roleMTData.gDMTData[teamId]
+ *   matchteam_create { teamCfgId:7, setting:{...} }  → teamInfo
+ *   matchteam_join { teamId }              → joinType/teamInfo
+ *   matchteam_memberprepare { teamId }     → 准备状态在 notify / getteaminfo 的 prepared 字段
+ *   matchteam_getteaminfo { teamId }       → 成员列表（prepared 时间戳、星级 extParam）
+ *   matchteam_leave / dismiss { teamId }
+ */
+const TEAM_CFG_ID = 7;
+const STAR_KEY_PREFIX = "nmExtStarCnt_";
+
+const tokenStore = useTokenStore();
+const tokens = computed(() => gameTokens.value);
+const selected = ref([]);
+const teamName = ref("");
+const teamIdInput = ref("");
+const logs = ref([]);
+const busy = ref(false);
+const states = ref({}); // tokenId -> { roleId, teamId, leaderId, members: [...] }
+
+const pushLog = (level, text) => {
+  logs.value.unshift({
+    time: new Date().toLocaleTimeString(),
+    level,
+    text,
+  });
+  if (logs.value.length > 300) logs.value.pop();
+};
+
+const levelColor = (level) =>
+  ({ success: "success", warning: "warning", error: "error" })[level] ||
+  "default";
+
+const toggle = (id, checked) => {
+  if (checked) {
+    if (!selected.value.includes(id)) selected.value.push(id);
+  } else {
+    selected.value = selected.value.filter((item) => item !== id);
+  }
+};
+
+const defaultTeamName = (tokenId) => {
+  const token = tokens.value.find((item) => item.id === tokenId);
+  return `${token?.name || "我"}的队伍`;
+};
+
+const wsStatus = (id) => tokenStore.getWebSocketStatus(id);
+
+/** 确保主服连接就绪 */
+const ensureMain = async (tokenId) => {
+  const token = tokens.value.find((item) => item.id === tokenId);
+  if (!token?.token) throw new Error("账号缺少 token，请先在 Token 管理刷新");
+  if (tokenStore.getWebSocketStatus(tokenId) === "connected") return;
+
+  tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl);
+  const start = Date.now();
+  while (
+    tokenStore.getWebSocketStatus(tokenId) !== "connected" &&
+    Date.now() - start < 15000
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  if (tokenStore.getWebSocketStatus(tokenId) !== "connected") {
+    throw new Error("连接超时");
+  }
+};
+
+const send = async (tokenId, cmd, params = {}, timeout = 10000) => {
+  await ensureMain(tokenId);
+  return await tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout);
+};
+
+/** 取角色 id：优先 token.roleId，否则发一次 role_getroleinfo */
+const getRoleId = async (tokenId) => {
+  const token = tokens.value.find((item) => item.id === tokenId);
+  if (Number(token?.roleId) > 0) return Number(token.roleId);
+  const resp = await send(tokenId, "role_getroleinfo", {});
+  const roleId =
+    resp?.role?.roleId || resp?.roleId || resp?.roleInfo?.role?.roleId;
+  if (!Number(roleId)) throw new Error("拿不到角色 id，请先在游戏里登录一次");
+  return Number(roleId);
+};
+
+/** 解析"我所在的队伍"：gDMTData 里第一个非空项 */
+const parseMyTeam = (resp) => {
+  const dict = resp?.roleMTData?.gDMTData || {};
+  const entry = Object.values(dict).find(Boolean);
+  return entry?.teamId || null;
+};
+
+const starOf = (member) => {
+  const ext = member?.extParam || {};
+  const key = Object.keys(ext).find((k) => k.startsWith(STAR_KEY_PREFIX));
+  return key ? Number(ext[key]) || 0 : 0;
+};
+
+const isLeader = (tokenId) =>
+  Number(states.value[tokenId]?.leaderId) ===
+  Number(states.value[tokenId]?.roleId);
+
+/** 拉取并渲染某个账号所在队伍的详情 */
+const refreshTeam = async (tokenId, quiet = false) => {
+  const roleId = await getRoleId(tokenId);
+  const myResp = await send(tokenId, "matchteam_getroleteaminfo", {
+    roleID: roleId,
+  });
+  const teamId = parseMyTeam(myResp);
+  if (!teamId) {
+    states.value[tokenId] = { roleId, teamId: null, members: [] };
+    if (!quiet) pushLog("info", `${tokenId}：当前不在任何队伍`);
+    return null;
+  }
+  const info = await send(tokenId, "matchteam_getteaminfo", { teamId });
+  const team = info?.teamInfo || {};
+  const members = (team.fightRoleBase || []).map((member) => ({
+    roleId: member.roleId,
+    name: member.name,
+    prepared: Number(member.prepared) > 0,
+    star: starOf(member),
+    power: member.power,
+  }));
+  states.value[tokenId] = {
+    roleId,
+    teamId,
+    leaderId: team.leaderId,
+    state: team.state,
+    members,
+  };
+  if (!quiet) {
+    const ready = members.filter((m) => m.prepared).length;
+    pushLog(
+      "success",
+      `${tokenId}：队伍 ${teamId}｜队长 ${team.leaderId}｜成员 ${members.length}（已准备 ${ready}）`,
+    );
+  }
+  return teamId;
+};
+
+/** 刷新所有勾选账号 */
+const refreshAll = async () => {
+  for (const tokenId of selected.value) {
+    try {
+      await refreshTeam(tokenId);
+    } catch (error) {
+      pushLog("error", `${tokenId}：刷新失败 ${error.message}`);
+    }
+  }
+};
+
+/** 建队：第一个勾选账号当队长 */
+const createTeam = async () => {
+  const tokenId = selected.value[0];
+  if (!tokenId) {
+    pushLog("warning", "先勾选一个账号当队长");
+    return;
+  }
+  try {
+    const existing = await refreshTeam(tokenId, true);
+    if (existing) {
+      pushLog("warning", `${tokenId} 已在队伍 ${existing}，不重复建队`);
+      return;
+    }
+    const name = teamName.value.trim() || defaultTeamName(tokenId);
+    const resp = await send(tokenId, "matchteam_create", {
+      teamCfgId: TEAM_CFG_ID,
+      setting: {
+        name,
+        notice: "",
+        secret: 1,
+        apply: 0,
+        applyList: [],
+        star: 0,
+      },
+      param: 0,
+      custom: {},
+      extParam: 0,
+    });
+    const newTeamId = resp?.teamInfo?.teamId || parseMyTeam(resp);
+    teamIdInput.value = newTeamId || "";
+    pushLog("success", `建队成功：${newTeamId}（${name}）`);
+    await refreshTeam(tokenId, true);
+  } catch (error) {
+    pushLog("error", `建队失败：${error.message}`);
+  }
+};
+
+/** 其余勾选账号加入第一个账号的队伍（或指定 teamId） */
+const joinTeam = async () => {
+  const leaderToken = selected.value[0];
+  const targetTeamId =
+    teamIdInput.value.trim() ||
+    (leaderToken ? states.value[leaderToken]?.teamId : "") ||
+    "";
+  if (!targetTeamId) {
+    pushLog("warning", "没有可加入的 teamId，先建队或手动填入");
+    return;
+  }
+  const joiners = selected.value.slice(1);
+  if (!joiners.length) {
+    pushLog("warning", "至少勾选两个账号：第一个是队长，其余是加入者");
+    return;
+  }
+  for (const tokenId of joiners) {
+    try {
+      const resp = await send(tokenId, "matchteam_join", {
+        teamId: targetTeamId,
+      });
+      pushLog(
+        resp?.joinType === 1 ? "success" : "warning",
+        `${tokenId}：加入 ${targetTeamId}｜joinType=${resp?.joinType ?? "-"}`,
+      );
+      await refreshTeam(tokenId, true);
+    } catch (error) {
+      pushLog("error", `${tokenId}：加入失败 ${error.message}`);
+    }
+  }
+};
+
+/** 勾选账号全部点准备 */
+const prepareAll = async () => {
+  for (const tokenId of selected.value) {
+    try {
+      let teamId = states.value[tokenId]?.teamId;
+      if (!teamId) teamId = await refreshTeam(tokenId, true);
+      if (!teamId) {
+        pushLog("warning", `${tokenId}：不在队伍里，跳过准备`);
+        continue;
+      }
+      const me = states.value[tokenId]?.members?.find(
+        (m) => Number(m.roleId) === Number(states.value[tokenId]?.roleId),
+      );
+      if (me?.prepared) {
+        pushLog("info", `${tokenId}：已是准备状态`);
+        continue;
+      }
+      await send(tokenId, "matchteam_memberprepare", { teamId });
+      pushLog("success", `${tokenId}：已发送准备`);
+      await refreshTeam(tokenId, true);
+    } catch (error) {
+      pushLog("error", `${tokenId}：准备失败 ${error.message}`);
+    }
+  }
+};
+
+/** 退出当前队伍（只退自己） */
+const leaveTeam = async () => {
+  for (const tokenId of selected.value) {
+    const teamId = states.value[tokenId]?.teamId;
+    if (!teamId) continue;
+    try {
+      await send(tokenId, "matchteam_leave", { teamId });
+      pushLog("info", `${tokenId}：已退出 ${teamId}`);
+      await refreshTeam(tokenId, true);
+    } catch (error) {
+      pushLog("error", `${tokenId}：退出失败 ${error.message}`);
+    }
+  }
+};
+
+/** 解散队伍（只有队长能操作） */
+const dismissTeam = async () => {
+  for (const tokenId of selected.value) {
+    const teamId = states.value[tokenId]?.teamId;
+    if (!teamId) continue;
+    if (!isLeader(tokenId)) {
+      pushLog("warning", `${tokenId}：不是队长，跳过解散`);
+      continue;
+    }
+    try {
+      await send(tokenId, "matchteam_dismiss", { teamId });
+      pushLog("info", `${tokenId}：已解散 ${teamId}`);
+      states.value[tokenId] = {
+        ...states.value[tokenId],
+        teamId: null,
+        members: [],
+      };
+    } catch (error) {
+      pushLog("error", `${tokenId}：解散失败 ${error.message}`);
+    }
+  }
+};
+
+/** 一键：连接 → 建队 → 加入 → 准备 */
+const runAll = async () => {
+  if (selected.value.length < 1) {
+    pushLog("warning", "先勾选账号（第一个当队长）");
+    return;
+  }
+  busy.value = true;
+  try {
+    await createTeam();
+    if (selected.value.length > 1) await joinTeam();
+    await prepareAll();
+    await refreshAll();
+    pushLog("success", "一键流程结束");
+  } finally {
+    busy.value = false;
+  }
+};
+
+onMounted(() => {
+  if (gameTokens.value.length && !selected.value.length) {
+    selected.value = [gameTokens.value[0].id];
+  }
+});
+</script>
+
+<template>
+  <div class="lab">
+    <header class="lab-head">
+      <h2>星级挑战 · 组队实验台</h2>
+      <span class="hint">
+        协议：matchteam_*（teamCfgId={{ TEAM_CFG_ID }}，功德簿），来自
+        2026-12-03 实机抓包
+      </span>
+    </header>
+
+    <section class="block">
+      <div class="block-title">
+        账号（勾选，<strong>第一个当队长</strong>，其余作为加入者）
+      </div>
+      <div class="token-list">
+        <label
+          v-for="token in tokens"
+          :key="token.id"
+          class="token-item"
+          :class="{ active: selected.includes(token.id) }"
+        >
+          <NCheckbox
+            :checked="selected.includes(token.id)"
+            @update:checked="(value) => toggle(token.id, value)"
+          />
+          <span class="token-name">{{ token.name || token.id }}</span>
+          <span v-if="selected[0] === token.id" class="badge">队长</span>
+          <span class="ws-status">{{ wsStatus(token.id) }}</span>
+        </label>
+        <div v-if="!tokens.length" class="empty">还没有导入账号</div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="row">
+        <span class="label">队伍名称</span>
+        <NInput
+          v-model:value="teamName"
+          size="small"
+          placeholder="留空则用「账号名+的队伍」"
+          style="width: 220px"
+        />
+        <span class="label">teamId</span>
+        <NInput
+          v-model:value="teamIdInput"
+          size="small"
+          placeholder="N 开头，建队后自动填入"
+          style="width: 220px"
+        />
+      </div>
+      <NSpace style="margin-top: 10px">
+        <NButton type="primary" :loading="busy" @click="runAll">
+          一键：建队 → 加入 → 准备
+        </NButton>
+        <NButton :disabled="busy" @click="createTeam">只建队</NButton>
+        <NButton :disabled="busy" @click="joinTeam">只加入</NButton>
+        <NButton :disabled="busy" @click="prepareAll">只准备</NButton>
+        <NButton :disabled="busy" @click="refreshAll">刷新状态</NButton>
+        <NButton :disabled="busy" @click="leaveTeam">退出队伍</NButton>
+        <NButton :disabled="busy" @click="dismissTeam">解散队伍</NButton>
+      </NSpace>
+    </section>
+
+    <section class="block">
+      <div class="block-title">队伍状态</div>
+      <NEmpty
+        v-if="!Object.keys(states).length"
+        description="点「刷新状态」拉取"
+      />
+      <div v-for="(state, id) in states" :key="id" class="team-card">
+        <div class="team-head">
+          <strong>{{ tokens.find((t) => t.id === id)?.name || id }}</strong>
+          <NTag v-if="state.teamId" size="small" type="info">
+            {{ state.teamId }}
+          </NTag>
+          <NTag v-else size="small">未组队</NTag>
+          <span class="muted">roleId {{ state.roleId }}</span>
+          <span v-if="state.leaderId" class="muted">
+            队长 {{ state.leaderId }}
+          </span>
+        </div>
+        <div v-if="state.members?.length" class="members">
+          <div
+            v-for="member in state.members"
+            :key="member.roleId"
+            class="member"
+          >
+            <span class="name">{{ member.name }}</span>
+            <NTag size="tiny" :type="member.prepared ? 'success' : 'default'">
+              {{ member.prepared ? "已准备" : "未准备" }}
+            </NTag>
+            <span class="star">总星级 {{ member.star }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-title">日志</div>
+      <div class="logs">
+        <NEmpty v-if="!logs.length" description="还没有日志" />
+        <div v-for="(item, index) in logs" :key="index" class="log-row">
+          <span class="time">{{ item.time }}</span>
+          <NTag size="tiny" :type="levelColor(item.level)">
+            {{ item.level }}
+          </NTag>
+          <span class="text">{{ item.text }}</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.lab {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lab-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.lab-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.hint {
+  font-size: 12px;
+  color: #888;
+}
+.block {
+  background: #fff;
+  border-radius: 8px;
+  padding: 12px 16px;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 6%);
+}
+.block-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.token-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.token-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.token-item.active {
+  border-color: #18a058;
+  background: rgb(24 160 88 / 6%);
+}
+.token-name {
+  font-size: 13px;
+}
+.badge {
+  font-size: 11px;
+  color: #d03050;
+  border: 1px solid #d03050;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.ws-status {
+  font-size: 11px;
+  color: #999;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.label {
+  font-size: 13px;
+  color: #666;
+}
+.team-card {
+  border: 1px solid rgb(0 0 0 / 6%);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.muted {
+  color: #999;
+  font-size: 12px;
+}
+.members {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  background: rgb(0 0 0 / 3%);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+.star {
+  color: #f0a020;
+}
+.logs {
+  max-height: 320px;
+  overflow: auto;
+}
+.log-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.time {
+  color: #999;
+  flex: 0 0 64px;
+}
+.text {
+  word-break: break-all;
+}
+</style>
