@@ -7,535 +7,564 @@
       >
     </header>
 
-    <section class="block">
-      <div class="block-title">
-        账号（点击勾选，<strong>第一个勾选的当队长</strong>）
-      </div>
-      <div class="token-list">
-        <label
-          v-for="token in tokens"
-          :key="token.id"
-          class="token-item"
-          :class="{ active: selected.includes(token.id) }"
-        >
-          <n-checkbox
-            :checked="selected.includes(token.id)"
-            @update:checked="(v) => toggle(token.id, v)"
-          />
-          <span class="token-name">{{ token.name || token.id }}</span>
-          <span v-if="selected[0] === token.id" class="badge">队长</span>
-          <span class="ws-status">{{ wsStatus(token.id) }}</span>
-        </label>
-        <div v-if="!tokens.length" class="empty">还没有导入账号</div>
-      </div>
-    </section>
-
-    <section class="block">
-      <div class="row">
-        <span class="label">队伍名称</span>
-        <n-input v-model:value="teamName" size="small" style="width: 220px" />
-        <span class="label">teamId</span>
-        <n-input
-          v-model:value="teamId"
-          size="small"
-          placeholder="可手动粘贴游戏里建好的队伍号"
-          style="width: 220px"
-        />
-      </div>
-      <div class="actions">
-        <n-button type="primary" :loading="running" @click="runAll()"
-          >一键组队（自动校正 → 准备）</n-button
-        >
-        <n-button :loading="connecting" @click="connectSelected()"
-          >连接勾选账号</n-button
-        >
-        <n-button :disabled="running" @click="doCreate()">只建队</n-button>
-        <n-button :disabled="running || !teamId" @click="doJoin()"
-          >只加入</n-button
-        >
-        <n-button :disabled="running || !teamId" @click="doPrepare()"
-          >只准备</n-button
-        >
-        <n-button :disabled="running || !teamId" @click="doQuery()"
-          >查队伍</n-button
-        >
-        <n-button :disabled="running || !teamId" @click="loadLineup()"
-          >查看阵容</n-button
-        >
-        <n-button :disabled="running" @click="doQueryMine()"
-          >查我的队伍</n-button
-        >
-        <n-button
-          type="info"
-          :loading="openingTeam"
-          :disabled="running || !teamId"
-          @click="openTeam()"
-          >开团（进房间）</n-button
-        >
-        <n-button
-          type="warning"
-          :loading="roomLoading"
-          :disabled="running || !teamId"
-          @click="refreshRoom()"
-          >读取房间状态</n-button
-        >
-        <n-button
-          type="primary"
-          :loading="!!fightingRoleId"
-          :disabled="running || !room.roomId || cdLeft > 0"
-          @click="fightDefault()"
-          >{{
-            cdLeft > 0 ? `冷却中 ${cdLeft}s` : "开战（勾选的第一个）"
-          }}</n-button
-        >
-        <n-button
-          type="error"
-          :disabled="running || !teamId"
-          @click="doDismiss()"
-          >解散</n-button
-        >
-      </div>
-      <div class="fast-row">
-        <n-switch v-model:value="fastMode" size="small">
-          <template #checked>快速模式：开</template>
-          <template #unchecked>快速模式：关</template>
-        </n-switch>
-        <span class="label">leadercomplete 延迟</span>
-        <n-input-number
-          v-model:value="fastWaitSec"
-          size="small"
-          :min="5"
-          :max="60"
-          :step="1"
-          style="width: 96px"
-        />
-        <span class="hint">秒（最小 5，抓包实测播放完才发）</span>
-        <n-button
-          size="tiny"
-          :disabled="!!fightingRoleId || !room.roomId"
-          @click="sendLeaderComplete()"
-          >手动发 leadercomplete</n-button
-        >
-        <span v-if="fastPhase" class="fast-phase">{{ fastPhase }}</span>
-        <span v-if="cdLeft > 0" class="fast-cd">CD 剩余 {{ cdLeft }}s</span>
-      </div>
-      <div v-if="room.roomId" class="room-line">
-        <span class="label">房间</span>
-        <span class="team-id">{{ room.roomId }}</span>
-        <span class="label">当前层</span>
-        <span>{{ room.curMonsterCfgId ?? "—" }}</span>
-        <span class="label">state</span>
-        <span
-          >{{ room.state ?? "—"
-          }}<template v-if="room.state === 1"
-            >（播放中<template v-if="stateLeft > 0"
-              >，剩 {{ stateLeft }}s</template
-            >）</template
-          ></span
-        >
-        <span v-if="room.state === 1 && playingLayer" class="hint"
-          >正在结算第 {{ playingLayer }} 层，房间层数已跳到
-          {{ room.curMonsterCfgId }}</span
-        >
-        <span class="label">boss 剩余</span>
-        <span>{{ bossHpText }}</span>
-        <span class="label">复活/恢复/存档</span>
-        <span
-          >{{ room.reliveCnt ?? 0 }} / {{ room.restoreCnt ?? 0 }} /
-          {{ room.saveCnt ?? 0 }}</span
-        >
-        <span class="label">更新于</span>
-        <span>{{ roomUpdatedText }}</span>
-        <span class="label">数据来源</span>
-        <span
-          >助手推送 {{ roomPushCount }} 帧 / 日志重放
-          {{ replayFrames }} 帧</span
-        >
-      </div>
-    </section>
-
-    <!-- 星级挑战 · 登记簿队伍（N 开头，和上面的十殿队伍完全独立） -->
-    <section class="block star-book">
-      <div class="block-title">
-        星级挑战 · 登记簿队伍（<strong>N 开头</strong
-        >，与上面十殿队伍互不相干）
-      </div>
-      <div class="row">
-        <span class="label">队伍 ID</span>
-        <n-input
-          v-model:value="starTeamId"
-          size="small"
-          placeholder="粘贴登记簿队伍 ID，例如 N123456"
-          style="width: 240px"
-          @keyup.enter="joinStarBookTeam"
-        />
-        <n-button
-          type="primary"
-          size="small"
-          :loading="starJoining"
-          :disabled="!starTeamId"
-          @click="joinStarBookTeam"
-          >加入队伍</n-button
-        >
-        <span class="hint"
-          >用上面勾选的账号依次加入（teamCfgId=7，不会碰十殿 1-8 的队伍）</span
-        >
-      </div>
-      <div v-if="starResults.length" class="star-results">
-        <div v-for="row in starResults" :key="row.id" class="star-row">
-          <span class="star-name">{{ row.name }}</span>
-          <span class="star-status" :class="row.status">{{ row.text }}</span>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="currentBoss" class="block">
-      <div class="block-title row-between">
-        <span>
-          当前 boss：<strong>{{ currentBoss.name }}</strong
-          >（第 {{ currentBoss.layer }} 层<template v-if="currentBoss.playing"
-            >，播放结算中</template
-          >）
-        </span>
-        <span class="hint">被攻击 {{ currentBoss.attacked }} 次</span>
-      </div>
-      <div class="boss-meta">
-        <span>战力 {{ fmtPower(currentBoss.power) }}</span>
-        <span v-if="currentBoss.hp !== null">
-          剩余 {{ fmtHp(currentBoss.hp)
-          }}<template v-if="currentBoss.maxHp"
-            >/ {{ fmtHp(currentBoss.maxHp) }}</template
-          >
-        </span>
-        <span v-else class="hint">血量未下发（这一层还没开打）</span>
-        <span>积分 +{{ currentBoss.integral }}</span>
-      </div>
-      <div class="boss-units">
-        <div
-          v-for="unit in currentBoss.units"
-          :key="`${unit.id}-${unit.pos}`"
-          class="boss-unit"
-        >
-          <div class="bu-head">
-            <span class="bu-label">{{ unit.label }}</span>
-            <span v-if="unit.level" class="bu-lv">Lv{{ unit.level }}</span>
+    <n-tabs v-model:value="activeTab" type="line" animated>
+      <n-tab-pane name="nightmare" tab="十殿组队">
+        <section class="block">
+          <div class="block-title">
+            账号（点击勾选，<strong>第一个勾选的当队长</strong>）
           </div>
-          <div class="bu-name">怪物 {{ unit.id }}</div>
-          <div class="bu-bar">
-            <div class="bu-fill" :style="{ width: `${bossHpPct(unit)}%` }" />
+          <div class="token-list">
+            <label
+              v-for="token in tokens"
+              :key="token.id"
+              class="token-item"
+              :class="{ active: selected.includes(token.id) }"
+            >
+              <n-checkbox
+                :checked="selected.includes(token.id)"
+                @update:checked="(v) => toggle(token.id, v)"
+              />
+              <span class="token-name">{{ token.name || token.id }}</span>
+              <span v-if="selected[0] === token.id" class="badge">队长</span>
+              <span class="ws-status">{{ wsStatus(token.id) }}</span>
+            </label>
+            <div v-if="!tokens.length" class="empty">还没有导入账号</div>
           </div>
-          <div class="bu-hp">
-            {{
-              unit.hp === null
-                ? "未开打"
-                : unit.hp > 0
-                  ? fmtHp(unit.hp)
-                  : "已击杀"
-            }}
+        </section>
+
+        <section class="block">
+          <div class="row">
+            <span class="label">队伍名称</span>
+            <n-input
+              v-model:value="teamName"
+              size="small"
+              style="width: 220px"
+            />
+            <span class="label">teamId</span>
+            <n-input
+              v-model:value="teamId"
+              size="small"
+              placeholder="可手动粘贴游戏里建好的队伍号"
+              style="width: 220px"
+            />
           </div>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="bossLayers.length || memberStatus.length" class="block">
-      <div class="block-title row-between">
-        <span>房间 / boss 状态（只读）</span>
-        <span v-if="lastFightText" class="hint">{{ lastFightText }}</span>
-      </div>
-      <div class="layer-list">
-        <div
-          v-for="layer in bossLayers"
-          :key="layer.layer"
-          class="layer-item"
-          :class="{ current: layer.current, cleared: layer.cleared }"
-        >
-          <span class="layer-no">第 {{ layer.layer }} 层</span>
-          <span class="layer-hp">
-            <template v-if="layer.hp !== null">
-              剩余 {{ fmtHp(layer.hp) }}
-              <template v-if="layer.maxHp">/ {{ fmtHp(layer.maxHp) }}</template>
-            </template>
-            <template v-else>未开打</template>
-          </span>
-          <span class="layer-atk">被攻击 {{ layer.attacked }} 次</span>
-          <span v-if="layer.cleared" class="prep on">已通过</span>
-          <span v-else-if="layer.current" class="prep off">当前层</span>
-        </div>
-      </div>
-      <div v-if="memberStatus.length" class="member-status">
-        <div
-          v-for="member in memberStatus"
-          :key="member.roleId"
-          class="member-line"
-        >
-          <span class="name-text">{{ member.name }}</span>
-          <span class="alive" :class="{ low: member.alive === 0 }"
-            >存活 {{ member.alive }}/{{ member.total }}</span
-          >
-          <span v-if="member.totalMaxHp" class="member-hp">
-            总血 {{ fmtPower(member.totalHp) }}/{{
-              fmtPower(member.totalMaxHp)
-            }}
-            <span class="member-bar"
-              ><i :style="{ width: `${member.hpPct}%` }"
-            /></span>
-          </span>
-          <span
-            v-for="hero in member.heroes"
-            :key="hero.id"
-            class="hero-chip"
-            :class="{ dead: hero.hp <= 0 }"
-          >
-            <span class="hc-name">{{ heroName(hero.id) }}</span>
-            <span class="hc-bar"
-              ><i :style="{ width: `${hero.hpPct}%` }"
-            /></span>
-            <span class="hc-hp">
-              {{ fmtPower(hero.hp)
-              }}<template v-if="hero.maxHp"
-                >/{{ fmtPower(hero.maxHp) }}</template
-              >
-            </span>
-            <em>{{
-              hero.hp <= 0
-                ? "阵亡"
-                : hero.energy >= 0
-                  ? `${hero.energy} 怒`
-                  : "满怒"
-            }}</em>
-          </span>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="battles.length" class="block">
-      <div class="block-title row-between">
-        <span>战报分析（最近 {{ battles.length }} 场）</span>
-        <n-button size="tiny" @click="battles = []">清空</n-button>
-      </div>
-      <div class="battle-list">
-        <div
-          v-for="(battle, index) in battleRows"
-          :key="`${battle.ts}-${index}`"
-          class="battle-item"
-        >
-          <div class="battle-head">
-            <span class="battle-layer">第 {{ battle.layer }} 层</span>
-            <span class="prep" :class="battle.win ? 'on' : 'off'">{{
-              battle.win ? "通过" : "未通过"
-            }}</span>
-            <span class="battle-meta"
-              >{{ battle.round }}/{{ battle.maxRound }} 回合 · 全队
-              {{ fmtHp(battle.total) }} ·
-              <template v-if="battle.bossLeft !== null"
-                >boss 剩 {{ fmtHp(battle.bossLeft)
-                }}{{ battle.bossLeftFromRoom ? "（当前）" : "" }}</template
-              >
-              <template v-else
-                >boss 本场承伤
-                {{ fmtHp(battle.bossDamage) }}（战前血量未知）</template
+          <div class="actions">
+            <n-button type="primary" :loading="running" @click="runAll()"
+              >一键组队（自动校正 → 准备）</n-button
+            >
+            <n-button :loading="connecting" @click="connectSelected()"
+              >连接勾选账号</n-button
+            >
+            <n-button :disabled="running" @click="doCreate()">只建队</n-button>
+            <n-button :disabled="running || !teamId" @click="doJoin()"
+              >只加入</n-button
+            >
+            <n-button :disabled="running || !teamId" @click="doPrepare()"
+              >只准备</n-button
+            >
+            <n-button :disabled="running || !teamId" @click="doQuery()"
+              >查队伍</n-button
+            >
+            <n-button :disabled="running || !teamId" @click="loadLineup()"
+              >查看阵容</n-button
+            >
+            <n-button :disabled="running" @click="doQueryMine()"
+              >查我的队伍</n-button
+            >
+            <n-button
+              type="info"
+              :loading="openingTeam"
+              :disabled="running || !teamId"
+              @click="openTeam()"
+              >开团（进房间）</n-button
+            >
+            <n-button
+              type="warning"
+              :loading="roomLoading"
+              :disabled="running || !teamId"
+              @click="refreshRoom()"
+              >读取房间状态</n-button
+            >
+            <n-button
+              type="primary"
+              :loading="!!fightingRoleId"
+              :disabled="running || !room.roomId || cdLeft > 0"
+              @click="fightDefault()"
+              >{{
+                cdLeft > 0 ? `冷却中 ${cdLeft}s` : "开战（勾选的第一个）"
+              }}</n-button
+            >
+            <n-button
+              type="error"
+              :disabled="running || !teamId"
+              @click="doDismiss()"
+              >解散</n-button
+            >
+          </div>
+          <div class="fast-row">
+            <n-switch v-model:value="fastMode" size="small">
+              <template #checked>快速模式：开</template>
+              <template #unchecked>快速模式：关</template>
+            </n-switch>
+            <span class="label">leadercomplete 延迟</span>
+            <n-input-number
+              v-model:value="fastWaitSec"
+              size="small"
+              :min="5"
+              :max="60"
+              :step="1"
+              style="width: 96px"
+            />
+            <span class="hint">秒（最小 5，抓包实测播放完才发）</span>
+            <n-button
+              size="tiny"
+              :disabled="!!fightingRoleId || !room.roomId"
+              @click="sendLeaderComplete()"
+              >手动发 leadercomplete</n-button
+            >
+            <span v-if="fastPhase" class="fast-phase">{{ fastPhase }}</span>
+            <span v-if="cdLeft > 0" class="fast-cd">CD 剩余 {{ cdLeft }}s</span>
+          </div>
+          <div v-if="room.roomId" class="room-line">
+            <span class="label">房间</span>
+            <span class="team-id">{{ room.roomId }}</span>
+            <span class="label">当前层</span>
+            <span>{{ room.curMonsterCfgId ?? "—" }}</span>
+            <span class="label">state</span>
+            <span
+              >{{ room.state ?? "—"
+              }}<template v-if="room.state === 1"
+                >（播放中<template v-if="stateLeft > 0"
+                  >，剩 {{ stateLeft }}s</template
+                >）</template
               ></span
             >
-            <span class="battle-role">{{ roleName(battle.roleId) }}</span>
-          </div>
-          <div class="battle-heroes">
-            <div
-              v-for="hero in battle.team"
-              :key="hero.heroId"
-              class="battle-hero"
+            <span v-if="room.state === 1 && playingLayer" class="hint"
+              >正在结算第 {{ playingLayer }} 层，房间层数已跳到
+              {{ room.curMonsterCfgId }}</span
             >
-              <span class="bh-name">{{ heroName(hero.heroId) }}</span>
-              <div class="bh-bar">
-                <div
-                  class="bh-fill"
-                  :style="{ width: `${pct(hero.damage, battle.total)}%` }"
-                />
-              </div>
-              <span class="bh-pct"
-                >{{ pct(hero.damage, battle.total).toFixed(0) }}%</span
-              >
-              <span class="bh-num">{{ fmtHp(hero.damage) }}</span>
-              <span class="bh-sub"
-                >承伤 {{ fmtHp(hero.takeDamage) }} · 治疗
-                {{ fmtHp(hero.treatment) }} · 怒 {{ hero.energy }}</span
-              >
-            </div>
+            <span class="label">boss 剩余</span>
+            <span>{{ bossHpText }}</span>
+            <span class="label">复活/恢复/存档</span>
+            <span
+              >{{ room.reliveCnt ?? 0 }} / {{ room.restoreCnt ?? 0 }} /
+              {{ room.saveCnt ?? 0 }}</span
+            >
+            <span class="label">更新于</span>
+            <span>{{ roomUpdatedText }}</span>
+            <span class="label">数据来源</span>
+            <span
+              >助手推送 {{ roomPushCount }} 帧 / 日志重放
+              {{ replayFrames }} 帧</span
+            >
           </div>
-        </div>
-      </div>
-    </section>
+        </section>
 
-    <section class="block">
-      <div class="block-title row-between">
-        <span>
-          上阵阵容（{{ lineup.length }} 人<template v-if="leaderName"
-            >，队长 {{ leaderName }}</template
-          >）
-        </span>
-        <n-button
-          size="tiny"
-          :loading="lineupLoading"
-          :disabled="running || !teamId"
-          @click="loadLineup()"
-          >刷新阵容</n-button
-        >
-      </div>
-      <div v-if="!lineup.length" class="empty">
-        先组队，或点右上角「刷新阵容」——这里会按队伍成员展示每个人的 5
-        个上阵武将
-      </div>
-      <div v-else class="lineup-grid">
-        <div
-          v-for="member in lineup"
-          :key="member.roleId"
-          class="lineup-card"
-          :class="{ leader: member.isLeader }"
-        >
-          <div
-            class="card-head"
-            title="点击查看该账号的完整上阵信息"
-            @click="openDetail(member)"
-          >
-            <img
-              v-if="member.headImg"
-              :src="member.headImg"
-              class="card-avatar"
-              alt=""
+        <!-- 星级挑战 · 登记簿队伍（N 开头，和上面的十殿队伍完全独立） -->
+        <section class="block star-book">
+          <div class="block-title">
+            星级挑战 · 登记簿队伍（<strong>N 开头</strong
+            >，与上面十殿队伍互不相干）
+          </div>
+          <div class="row">
+            <span class="label">队伍 ID</span>
+            <n-input
+              v-model:value="starTeamId"
+              size="small"
+              placeholder="粘贴登记簿队伍 ID，例如 N123456"
+              style="width: 240px"
+              @keyup.enter="joinStarBookTeam"
             />
-            <div v-else class="card-avatar placeholder" />
-            <div class="card-meta">
-              <div class="card-name">
-                <span class="name-text">{{ member.name }}</span>
-                <span v-if="member.isLeader" class="badge">队长</span>
-                <span class="prep" :class="member.prepared ? 'on' : 'off'">{{
-                  member.prepared ? "已准备" : "未准备"
-                }}</span>
-                <span v-if="!memberOnline(member)" class="prep off"
-                  >本人未连接</span
-                >
-              </div>
-              <div class="card-power">战力 {{ fmtPower(member.power) }}</div>
-            </div>
-          </div>
-          <div class="hero-row">
-            <div v-for="slot in 5" :key="slot" class="hero-slot">
-              <template v-if="member.heroes[slot - 1]">
-                <span class="hero-pos">{{ slot }}</span>
-                <img
-                  :src="heroAvatar(member.heroes[slot - 1].id)"
-                  class="hero-img"
-                  alt=""
-                />
-                <div class="hero-name">
-                  {{ heroName(member.heroes[slot - 1].id) }}
-                </div>
-                <div class="hero-lv">
-                  Lv{{ member.heroes[slot - 1].level }} ·
-                  {{ member.heroes[slot - 1].star }}★
-                </div>
-              </template>
-              <div v-else class="hero-empty">{{ slot }} 号位空</div>
-            </div>
-          </div>
-          <div class="card-foot">
             <n-button
-              size="small"
               type="primary"
-              block
-              :loading="fightingRoleId === member.roleId"
-              :disabled="!!fightingRoleId || !room.roomId || cdLeft > 0"
-              @click.stop="fightWith(member)"
-            >
-              {{
-                cdLeft > 0
-                  ? `冷却中 ${cdLeft}s`
-                  : fightingRoleId === member.roleId
-                    ? "开战中…"
-                    : "开战"
-              }}
-            </n-button>
-            <n-button
               size="small"
-              tertiary
-              block
-              :loading="restoringRoleId === member.roleId"
-              :disabled="!!fightingRoleId || !!restoringRoleId || !room.roomId"
-              @click.stop="restoreMember(member)"
+              :loading="starJoining"
+              :disabled="!starTeamId"
+              @click="joinStarBookTeam"
+              >加入队伍</n-button
             >
-              {{
-                restoringRoleId === member.roleId ? "恢复中…" : "恢复（回满）"
-              }}
-            </n-button>
-            <span v-if="member.source === 'battleData'" class="foot-hint"
-              >阵容来自队伍数据</span
+            <span class="hint"
+              >用上面勾选的账号依次加入（teamCfgId=7，不会碰十殿 1-8
+              的队伍）</span
             >
           </div>
-        </div>
-      </div>
-    </section>
+          <div v-if="starResults.length" class="star-results">
+            <div v-for="row in starResults" :key="row.id" class="star-row">
+              <span class="star-name">{{ row.name }}</span>
+              <span class="star-status" :class="row.status">{{
+                row.text
+              }}</span>
+            </div>
+          </div>
+        </section>
 
-    <section class="block">
-      <div class="block-title">日志</div>
-      <div ref="logsBox" class="logs">
-        <div
-          v-for="(log, index) in logs"
-          :key="index"
-          class="log" :class="[log.type]"
-        >
-          <span class="time">{{ log.time }}</span>
-          <span class="who">{{ log.who }}</span>
-          <span class="msg">{{ log.msg }}</span>
-        </div>
-        <div v-if="!logs.length" class="empty">还没有操作</div>
-      </div>
-    </section>
-
-    <n-modal
-      v-model:show="detailVisible"
-      preset="card"
-      style="width: 620px"
-      :title="detailMember ? `${detailMember.name} 的上阵阵容` : ''"
-    >
-      <template v-if="detailMember">
-        <div class="detail-meta">
-          战力 {{ fmtPower(detailMember.power) }} ·
-          {{ detailMember.isLeader ? "队长 · " : "" }}
-          {{ detailMember.prepared ? "已准备" : "未准备" }} ·
-          {{
-            detailMember.source === "battleData"
-              ? "队伍携带的布阵（battleData）"
-              : "十殿布阵（role_gettargetteam teamType=3）"
-          }}
-        </div>
-        <div class="detail-list">
-          <div
-            v-for="(hero, index) in detailMember.heroes"
-            :key="index"
-            class="detail-item"
-          >
-            <span class="detail-pos">{{ index + 1 }} 号位</span>
-            <img :src="heroAvatar(hero.id)" class="detail-img" alt="" />
-            <div class="detail-info">
-              <div class="detail-name">{{ heroName(hero.id) }}</div>
-              <div class="detail-sub">
-                Lv{{ hero.level }} · {{ hero.star }}★{{
-                  HERO_DICT[Number(hero.id)]?.type
-                    ? ` · ${HERO_DICT[Number(hero.id)].type}`
-                    : ""
+        <section v-if="currentBoss" class="block">
+          <div class="block-title row-between">
+            <span>
+              当前 boss：<strong>{{ currentBoss.name }}</strong
+              >（第 {{ currentBoss.layer }} 层<template
+                v-if="currentBoss.playing"
+                >，播放结算中</template
+              >）
+            </span>
+            <span class="hint">被攻击 {{ currentBoss.attacked }} 次</span>
+          </div>
+          <div class="boss-meta">
+            <span>战力 {{ fmtPower(currentBoss.power) }}</span>
+            <span v-if="currentBoss.hp !== null">
+              剩余 {{ fmtHp(currentBoss.hp)
+              }}<template v-if="currentBoss.maxHp"
+                >/ {{ fmtHp(currentBoss.maxHp) }}</template
+              >
+            </span>
+            <span v-else class="hint">血量未下发（这一层还没开打）</span>
+            <span>积分 +{{ currentBoss.integral }}</span>
+          </div>
+          <div class="boss-units">
+            <div
+              v-for="unit in currentBoss.units"
+              :key="`${unit.id}-${unit.pos}`"
+              class="boss-unit"
+            >
+              <div class="bu-head">
+                <span class="bu-label">{{ unit.label }}</span>
+                <span v-if="unit.level" class="bu-lv">Lv{{ unit.level }}</span>
+              </div>
+              <div class="bu-name">怪物 {{ unit.id }}</div>
+              <div class="bu-bar">
+                <div
+                  class="bu-fill"
+                  :style="{ width: `${bossHpPct(unit)}%` }"
+                />
+              </div>
+              <div class="bu-hp">
+                {{
+                  unit.hp === null
+                    ? "未开打"
+                    : unit.hp > 0
+                      ? fmtHp(unit.hp)
+                      : "已击杀"
                 }}
               </div>
             </div>
-            <div class="detail-stats">
-              <span>攻 {{ fmtPower(hero.attack) }}</span>
-              <span>血 {{ fmtPower(hero.hp) }}</span>
+          </div>
+        </section>
+
+        <section v-if="bossLayers.length || memberStatus.length" class="block">
+          <div class="block-title row-between">
+            <span>房间 / boss 状态（只读）</span>
+            <span v-if="lastFightText" class="hint">{{ lastFightText }}</span>
+          </div>
+          <div class="layer-list">
+            <div
+              v-for="layer in bossLayers"
+              :key="layer.layer"
+              class="layer-item"
+              :class="{ current: layer.current, cleared: layer.cleared }"
+            >
+              <span class="layer-no">第 {{ layer.layer }} 层</span>
+              <span class="layer-hp">
+                <template v-if="layer.hp !== null">
+                  剩余 {{ fmtHp(layer.hp) }}
+                  <template v-if="layer.maxHp"
+                    >/ {{ fmtHp(layer.maxHp) }}</template
+                  >
+                </template>
+                <template v-else>未开打</template>
+              </span>
+              <span class="layer-atk">被攻击 {{ layer.attacked }} 次</span>
+              <span v-if="layer.cleared" class="prep on">已通过</span>
+              <span v-else-if="layer.current" class="prep off">当前层</span>
             </div>
           </div>
-          <div v-if="!detailMember.heroes.length" class="empty">
-            这个账号没有读到上阵阵容
+          <div v-if="memberStatus.length" class="member-status">
+            <div
+              v-for="member in memberStatus"
+              :key="member.roleId"
+              class="member-line"
+            >
+              <span class="name-text">{{ member.name }}</span>
+              <span class="alive" :class="{ low: member.alive === 0 }"
+                >存活 {{ member.alive }}/{{ member.total }}</span
+              >
+              <span v-if="member.totalMaxHp" class="member-hp">
+                总血 {{ fmtPower(member.totalHp) }}/{{
+                  fmtPower(member.totalMaxHp)
+                }}
+                <span class="member-bar"
+                  ><i :style="{ width: `${member.hpPct}%` }"
+                /></span>
+              </span>
+              <span
+                v-for="hero in member.heroes"
+                :key="hero.id"
+                class="hero-chip"
+                :class="{ dead: hero.hp <= 0 }"
+              >
+                <span class="hc-name">{{ heroName(hero.id) }}</span>
+                <span class="hc-bar"
+                  ><i :style="{ width: `${hero.hpPct}%` }"
+                /></span>
+                <span class="hc-hp">
+                  {{ fmtPower(hero.hp)
+                  }}<template v-if="hero.maxHp"
+                    >/{{ fmtPower(hero.maxHp) }}</template
+                  >
+                </span>
+                <em>{{
+                  hero.hp <= 0
+                    ? "阵亡"
+                    : hero.energy >= 0
+                      ? `${hero.energy} 怒`
+                      : "满怒"
+                }}</em>
+              </span>
+            </div>
           </div>
-        </div>
-      </template>
-    </n-modal>
+        </section>
+
+        <section v-if="battles.length" class="block">
+          <div class="block-title row-between">
+            <span>战报分析（最近 {{ battles.length }} 场）</span>
+            <n-button size="tiny" @click="battles = []">清空</n-button>
+          </div>
+          <div class="battle-list">
+            <div
+              v-for="(battle, index) in battleRows"
+              :key="`${battle.ts}-${index}`"
+              class="battle-item"
+            >
+              <div class="battle-head">
+                <span class="battle-layer">第 {{ battle.layer }} 层</span>
+                <span class="prep" :class="battle.win ? 'on' : 'off'">{{
+                  battle.win ? "通过" : "未通过"
+                }}</span>
+                <span class="battle-meta"
+                  >{{ battle.round }}/{{ battle.maxRound }} 回合 · 全队
+                  {{ fmtHp(battle.total) }} ·
+                  <template v-if="battle.bossLeft !== null"
+                    >boss 剩 {{ fmtHp(battle.bossLeft)
+                    }}{{ battle.bossLeftFromRoom ? "（当前）" : "" }}</template
+                  >
+                  <template v-else
+                    >boss 本场承伤
+                    {{ fmtHp(battle.bossDamage) }}（战前血量未知）</template
+                  ></span
+                >
+                <span class="battle-role">{{ roleName(battle.roleId) }}</span>
+              </div>
+              <div class="battle-heroes">
+                <div
+                  v-for="hero in battle.team"
+                  :key="hero.heroId"
+                  class="battle-hero"
+                >
+                  <span class="bh-name">{{ heroName(hero.heroId) }}</span>
+                  <div class="bh-bar">
+                    <div
+                      class="bh-fill"
+                      :style="{ width: `${pct(hero.damage, battle.total)}%` }"
+                    />
+                  </div>
+                  <span class="bh-pct"
+                    >{{ pct(hero.damage, battle.total).toFixed(0) }}%</span
+                  >
+                  <span class="bh-num">{{ fmtHp(hero.damage) }}</span>
+                  <span class="bh-sub"
+                    >承伤 {{ fmtHp(hero.takeDamage) }} · 治疗
+                    {{ fmtHp(hero.treatment) }} · 怒 {{ hero.energy }}</span
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="block-title row-between">
+            <span>
+              上阵阵容（{{ lineup.length }} 人<template v-if="leaderName"
+                >，队长 {{ leaderName }}</template
+              >）
+            </span>
+            <n-button
+              size="tiny"
+              :loading="lineupLoading"
+              :disabled="running || !teamId"
+              @click="loadLineup()"
+              >刷新阵容</n-button
+            >
+          </div>
+          <div v-if="!lineup.length" class="empty">
+            先组队，或点右上角「刷新阵容」——这里会按队伍成员展示每个人的 5
+            个上阵武将
+          </div>
+          <div v-else class="lineup-grid">
+            <div
+              v-for="member in lineup"
+              :key="member.roleId"
+              class="lineup-card"
+              :class="{ leader: member.isLeader }"
+            >
+              <div
+                class="card-head"
+                title="点击查看该账号的完整上阵信息"
+                @click="openDetail(member)"
+              >
+                <img
+                  v-if="member.headImg"
+                  :src="member.headImg"
+                  class="card-avatar"
+                  alt=""
+                />
+                <div v-else class="card-avatar placeholder" />
+                <div class="card-meta">
+                  <div class="card-name">
+                    <span class="name-text">{{ member.name }}</span>
+                    <span v-if="member.isLeader" class="badge">队长</span>
+                    <span
+                      class="prep"
+                      :class="member.prepared ? 'on' : 'off'"
+                      >{{ member.prepared ? "已准备" : "未准备" }}</span
+                    >
+                    <span v-if="!memberOnline(member)" class="prep off"
+                      >本人未连接</span
+                    >
+                  </div>
+                  <div class="card-power">
+                    战力 {{ fmtPower(member.power) }}
+                  </div>
+                </div>
+              </div>
+              <div class="hero-row">
+                <div v-for="slot in 5" :key="slot" class="hero-slot">
+                  <template v-if="member.heroes[slot - 1]">
+                    <span class="hero-pos">{{ slot }}</span>
+                    <img
+                      :src="heroAvatar(member.heroes[slot - 1].id)"
+                      class="hero-img"
+                      alt=""
+                    />
+                    <div class="hero-name">
+                      {{ heroName(member.heroes[slot - 1].id) }}
+                    </div>
+                    <div class="hero-lv">
+                      Lv{{ member.heroes[slot - 1].level }} ·
+                      {{ member.heroes[slot - 1].star }}★
+                    </div>
+                  </template>
+                  <div v-else class="hero-empty">{{ slot }} 号位空</div>
+                </div>
+              </div>
+              <div class="card-foot">
+                <n-button
+                  size="small"
+                  type="primary"
+                  block
+                  :loading="fightingRoleId === member.roleId"
+                  :disabled="!!fightingRoleId || !room.roomId || cdLeft > 0"
+                  @click.stop="fightWith(member)"
+                >
+                  {{
+                    cdLeft > 0
+                      ? `冷却中 ${cdLeft}s`
+                      : fightingRoleId === member.roleId
+                        ? "开战中…"
+                        : "开战"
+                  }}
+                </n-button>
+                <n-button
+                  size="small"
+                  tertiary
+                  block
+                  :loading="restoringRoleId === member.roleId"
+                  :disabled="
+                    !!fightingRoleId || !!restoringRoleId || !room.roomId
+                  "
+                  @click.stop="restoreMember(member)"
+                >
+                  {{
+                    restoringRoleId === member.roleId
+                      ? "恢复中…"
+                      : "恢复（回满）"
+                  }}
+                </n-button>
+                <span v-if="member.source === 'battleData'" class="foot-hint"
+                  >阵容来自队伍数据</span
+                >
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="block-title">日志</div>
+          <div ref="logsBox" class="logs">
+            <div
+              v-for="(log, index) in logs"
+              :key="index"
+              class="log"
+              :class="[log.type]"
+            >
+              <span class="time">{{ log.time }}</span>
+              <span class="who">{{ log.who }}</span>
+              <span class="msg">{{ log.msg }}</span>
+            </div>
+            <div v-if="!logs.length" class="empty">还没有操作</div>
+          </div>
+        </section>
+
+        <n-modal
+          v-model:show="detailVisible"
+          preset="card"
+          style="width: 620px"
+          :title="detailMember ? `${detailMember.name} 的上阵阵容` : ''"
+        >
+          <template v-if="detailMember">
+            <div class="detail-meta">
+              战力 {{ fmtPower(detailMember.power) }} ·
+              {{ detailMember.isLeader ? "队长 · " : "" }}
+              {{ detailMember.prepared ? "已准备" : "未准备" }} ·
+              {{
+                detailMember.source === "battleData"
+                  ? "队伍携带的布阵（battleData）"
+                  : "十殿布阵（role_gettargetteam teamType=3）"
+              }}
+            </div>
+            <div class="detail-list">
+              <div
+                v-for="(hero, index) in detailMember.heroes"
+                :key="index"
+                class="detail-item"
+              >
+                <span class="detail-pos">{{ index + 1 }} 号位</span>
+                <img :src="heroAvatar(hero.id)" class="detail-img" alt="" />
+                <div class="detail-info">
+                  <div class="detail-name">{{ heroName(hero.id) }}</div>
+                  <div class="detail-sub">
+                    Lv{{ hero.level }} · {{ hero.star }}★{{
+                      HERO_DICT[Number(hero.id)]?.type
+                        ? ` · ${HERO_DICT[Number(hero.id)].type}`
+                        : ""
+                    }}
+                  </div>
+                </div>
+                <div class="detail-stats">
+                  <span>攻 {{ fmtPower(hero.attack) }}</span>
+                  <span>血 {{ fmtPower(hero.hp) }}</span>
+                </div>
+              </div>
+              <div v-if="!detailMember.heroes.length" class="empty">
+                这个账号没有读到上阵阵容
+              </div>
+            </div>
+          </template>
+        </n-modal>
+      </n-tab-pane>
+      <n-tab-pane name="star" tab="星级挑战">
+        <StarTeamLab />
+      </n-tab-pane>
+    </n-tabs>
   </div>
 </template>
 
@@ -547,6 +576,7 @@ import { useTokenStore } from "@/stores/tokenStore";
 import { g_utils } from "@/utils/bonProtocol";
 import { HERO_DICT } from "@/utils/HeroList";
 import { BOSS_POS_LABEL, getBossOfLayer } from "@/utils/nightmareBosses";
+import StarTeamLab from "@/views/StarTeamLab.vue";
 
 const tokenStore = useTokenStore();
 const message = useMessage();
@@ -558,6 +588,7 @@ const teamId = ref("");
 const logs = ref([]);
 const running = ref(false);
 const logsBox = ref(null);
+const activeTab = ref("nightmare");
 
 // 上阵阵容卡片：每个队伍成员一张，展示 5 个位置的武将
 const lineup = ref([]);
@@ -2411,7 +2442,7 @@ async function joinOne(tokenId, id) {
  * 所以这里单独一组状态与按钮，互不影响（也不复用 teamId 输入框）。
  */
 const STAR_TEAM_CFG_ID = 7;
-const starTeamId = ref('');
+const starTeamId = ref("");
 const starJoining = ref(false);
 /** @type {import('vue').Ref<Array<{id: string, name: string, status: 'waiting'|'running'|'ok'|'already'|'fail', text: string}>>} */
 const starResults = ref([]);
@@ -2435,26 +2466,26 @@ const updateStarRow = (id, status, text) => {
  * @returns {Promise<void>} 无返回值，结果写进 starResults 与日志
  */
 async function joinStarBookTeam() {
-  const team = String(starTeamId.value || '').trim();
+  const team = String(starTeamId.value || "").trim();
   if (!team) {
-    message.warning('先填登记簿队伍 ID');
+    message.warning("先填登记簿队伍 ID");
     return;
   }
   if (!/^n/i.test(team)) {
-    message.warning('登记簿队伍 ID 是 N 开头的，别误填十殿的队伍号');
+    message.warning("登记簿队伍 ID 是 N 开头的，别误填十殿的队伍号");
     return;
   }
   const ids = [...selected.value];
   if (!ids.length) {
-    message.warning('先勾选要加入的账号');
+    message.warning("先勾选要加入的账号");
     return;
   }
   starJoining.value = true;
   starResults.value = ids.map((id) => ({
     id,
     name: getName(id),
-    status: 'waiting',
-    text: '等待',
+    status: "waiting",
+    text: "等待",
   }));
 
   let ok = 0;
@@ -2462,35 +2493,35 @@ async function joinStarBookTeam() {
   let fail = 0;
   try {
     for (const id of ids) {
-      updateStarRow(id, 'running', '连接中…');
+      updateStarRow(id, "running", "连接中…");
       try {
         if (!(await ensureConnected(id))) {
-          throw new Error('连接失败');
+          throw new Error("连接失败");
         }
-        updateStarRow(id, 'running', '加入中…');
-        const result = await send(id, 'matchteam_join', {
+        updateStarRow(id, "running", "加入中…");
+        const result = await send(id, "matchteam_join", {
           teamId: team,
           teamCfgId: STAR_TEAM_CFG_ID,
         });
         if (result.ok) {
           ok += 1;
-          updateStarRow(id, 'ok', '已加入');
-          addLog(getName(id), `已加入星级队伍 ${team}`, 'success');
+          updateStarRow(id, "ok", "已加入");
+          addLog(getName(id), `已加入星级队伍 ${team}`, "success");
         } else if (String(result.code) === CODE_ALREADY_IN_TEAM) {
           already += 1;
-          updateStarRow(id, 'already', '已在队伍中');
+          updateStarRow(id, "already", "已在队伍中");
         } else {
           fail += 1;
-          const reason = result.error?.hint || result.error?.message || '失败';
+          const reason = result.error?.hint || result.error?.message || "失败";
           updateStarRow(
             id,
-            'fail',
+            "fail",
             result.code ? `[${result.code}] ${reason}` : reason,
           );
         }
       } catch (error) {
         fail += 1;
-        updateStarRow(id, 'fail', error?.message || '加入失败');
+        updateStarRow(id, "fail", error?.message || "加入失败");
       }
     }
   } finally {
@@ -2654,10 +2685,9 @@ async function doQuery(ownerId) {
   const list = info?.fightRoleBase || [];
   addLog(
     getName(id),
-    `队伍 ${info?.teamId} state=${info?.state} 成员 ${list.length} 人：${ 
-      list
-        .map((m) => `${m.name}(prepared=${m.prepared},power=${m.power})`)
-        .join(" / ")}`,
+    `队伍 ${info?.teamId} state=${info?.state} 成员 ${list.length} 人：${list
+      .map((m) => `${m.name}(prepared=${m.prepared},power=${m.power})`)
+      .join(" / ")}`,
     "info",
   );
 }

@@ -70,38 +70,6 @@
             <span>在线游戏</span>
           </router-link>
           <router-link
-            to="/admin/game-cocos"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon><GameController /></n-icon>
-            <span>在线游戏（Cocos）</span>
-          </router-link>
-          <router-link
-            to="/admin/star-team-lab"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon><GameController /></n-icon>
-            <span>星级组队实验台</span>
-          </router-link>
-          <router-link
-            to="/admin/payload-test"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon><GameController /></n-icon>
-            <span>蟠桃战场测试</span>
-          </router-link>
-          <router-link
-            to="/admin/game-custom"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon><GameController /></n-icon>
-            <span>在线游戏（自建）</span>
-          </router-link>
-          <router-link
             to="/admin/message-test"
             class="nav-item"
             active-class="active"
@@ -123,27 +91,6 @@
           </router-link>
           <!-- Full backup / restore entry -->
           <router-link
-            to="/admin/backup"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon>
-              <Archive />
-            </n-icon>
-            <span>备份恢复</span>
-          </router-link>
-          <router-link
-            v-if="authStore.isAdmin"
-            to="/admin/users"
-            class="nav-item"
-            active-class="active"
-          >
-            <n-icon>
-              <People />
-            </n-icon>
-            <span>用户管理</span>
-          </router-link>
-          <router-link
             to="/admin/legion-war"
             class="nav-item"
             active-class="active"
@@ -154,6 +101,17 @@
             </n-icon>
             <span>实时盐场</span>
           </router-link>
+          <n-dropdown
+            trigger="click"
+            placement="bottom-end"
+            :options="moreNavOptions"
+            @select="handleMoreNav"
+          >
+            <span class="nav-item more-nav">
+              <n-icon><Menu /></n-icon>
+              <span>更多</span>
+            </span>
+          </n-dropdown>
           <button
             v-if="!authStore.authDisabled"
             type="button"
@@ -272,22 +230,6 @@
         >
           <n-icon><GameController /></n-icon>
           <span>在线游戏（Cocos）</span>
-        </router-link>
-        <router-link
-          to="/admin/star-team-lab"
-          class="drawer-item"
-          @click="isMobileMenuOpen = false"
-        >
-          <n-icon><GameController /></n-icon>
-          <span>星级组队实验台</span>
-        </router-link>
-        <router-link
-          to="/admin/payload-test"
-          class="drawer-item"
-          @click="isMobileMenuOpen = false"
-        >
-          <n-icon><GameController /></n-icon>
-          <span>蟠桃战场测试</span>
         </router-link>
         <router-link
           to="/admin/game-custom"
@@ -411,6 +353,18 @@ import { isNowInLegionWarTime } from "@/utils/clubBattleUtils";
 const tokenStore = useTokenStore();
 const authStore = useAuthStore();
 const router = useRouter();
+/** 顶部「更多」下拉：收纳低频入口，保持主菜单精简 */
+const moreNavOptions = computed(() => [
+  { label: "在线游戏（Cocos）", key: "/admin/game-cocos" },
+  { label: "在线游戏（自建）", key: "/admin/game-custom" },
+  { label: "蟠桃战场测试", key: "/admin/payload-test" },
+  { label: "备份恢复", key: "/admin/backup" },
+  ...(authStore.isAdmin ? [{ label: "用户管理", key: "/admin/users" }] : []),
+]);
+
+const handleMoreNav = (key) => {
+  if (key) router.push(key);
+};
 const message = useMessage();
 
 const isMobileMenuOpen = ref(false);
@@ -702,6 +656,14 @@ const handleUserAction = async (key) => {
 }
 
 /* 禁用样式：灰化、鼠标禁止、无hover效果 */
+.more-nav {
+  cursor: pointer;
+}
+
+.more-nav:hover {
+  color: inherit;
+}
+
 .nav-item.disabled {
   background: #cccccc;
   color: #999999;
