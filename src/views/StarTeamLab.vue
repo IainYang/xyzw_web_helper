@@ -1,12 +1,5 @@
 <script setup>
-import {
-  NButton,
-  NCheckbox,
-  NEmpty,
-  NInput,
-  NSpace,
-  NTag,
-} from "naive-ui";
+import { NButton, NCheckbox, NEmpty, NInput, NSpace, NTag } from "naive-ui";
 import { computed, onMounted, ref } from "vue";
 import { gameTokens, useTokenStore } from "@/stores/tokenStore";
 
@@ -199,24 +192,45 @@ const createTeam = async () => {
   }
 };
 
-/** 其余勾选账号加入第一个账号的队伍（或指定 teamId） */
+/**
+ * 加入队伍
+ *
+ * 两种模式：
+ *  1) 手动填了 teamId → 所有勾选账号都加入该队伍（不需要选队长，单个账号也能加）
+ *  2) 没填 teamId → 用第一个勾选账号（队长）刚建的队伍，其余账号加入
+ */
 const joinTeam = async () => {
+  const manualTeamId = teamIdInput.value.trim();
   const leaderToken = selected.value[0];
   const targetTeamId =
-    teamIdInput.value.trim() ||
+    manualTeamId ||
     (leaderToken ? states.value[leaderToken]?.teamId : "") ||
     "";
+
   if (!targetTeamId) {
-    pushLog("warning", "没有可加入的 teamId，先建队或手动填入");
+    pushLog("warning", "没有可加入的 teamId：先建队，或在上面手动填入队伍号");
     return;
   }
-  const joiners = selected.value.slice(1);
+  if (!selected.value.length) {
+    pushLog("warning", "先勾选要加入的账号");
+    return;
+  }
+
+  const joiners = manualTeamId ? selected.value : selected.value.slice(1);
   if (!joiners.length) {
-    pushLog("warning", "至少勾选两个账号：第一个是队长，其余是加入者");
+    pushLog(
+      "warning",
+      "没填 teamId 时，至少要勾选两个账号（第一个建队，其余加入）",
+    );
     return;
   }
+
   for (const tokenId of joiners) {
     try {
+      if (states.value[tokenId]?.teamId === targetTeamId) {
+        pushLog("info", `${tokenId}：已在该队伍，跳过`);
+        continue;
+      }
       const resp = await send(tokenId, "matchteam_join", {
         teamId: targetTeamId,
       });
@@ -303,8 +317,9 @@ const runAll = async () => {
   }
   busy.value = true;
   try {
-    await createTeam();
-    if (selected.value.length > 1) await joinTeam();
+    // 手动填了 teamId 说明是加入别人的现成队伍，不建队
+    if (!teamIdInput.value.trim()) await createTeam();
+    await joinTeam();
     await prepareAll();
     await refreshAll();
     pushLog("success", "一键流程结束");
@@ -366,7 +381,7 @@ onMounted(() => {
         <NInput
           v-model:value="teamIdInput"
           size="small"
-          placeholder="N 开头，建队后自动填入"
+          placeholder="填别人的队伍号可直接加入（N 开头）"
           style="width: 220px"
         />
       </div>
