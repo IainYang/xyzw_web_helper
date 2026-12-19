@@ -354,13 +354,16 @@ import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import ThemeToggle from "@/components/Common/ThemeToggle.vue";
 import ChangePasswordModal from "@/components/User/ChangePasswordModal.vue";
+import useIndexedDB from "@/hooks/useIndexedDB";
 import { useAuthStore } from "@/stores/auth";
 import { selectedToken, useTokenStore } from "@/stores/tokenStore";
 import { isNowInLegionWarTime } from "@/utils/clubBattleUtils";
+import { launchSingleGame } from "@/utils/gameLauncher";
 
 const tokenStore = useTokenStore();
 const authStore = useAuthStore();
 const router = useRouter();
+const { getArrayBuffer } = useIndexedDB();
 /** 顶部「更多」下拉：收纳低频入口，保持主菜单精简 */
 const moreNavOptions = computed(() => [
   { label: "在线游戏（Cocos）", key: "/admin/game-cocos" },
@@ -382,10 +385,26 @@ const showChangePassword = ref(false);
 
 // 没有后端（静态部署）时不显示登录相关入口：改密/退出都没有意义
 const userMenuOptions = computed(() => {
+  // 「切换账户」直接列出 Token 管理里的所有游戏账户（当前账户置灰并标注）
+  const tokens = tokenStore.gameTokens || [];
+  const currentId = selectedToken.value?.id;
+  const switchChildren = tokens.length
+    ? tokens.map((t) => ({
+        label: `${t.name || t.id}${t.id === currentId ? "（当前）" : ""}`,
+        key: `switchToken:${t.id}`,
+        disabled: t.id === currentId,
+      }))
+    : [{ label: "暂无可用账户", key: "switchToken:none", disabled: true }];
+  const switchAccountMenu = {
+    label: "切换账户",
+    key: "switchAccount",
+    children: switchChildren,
+  };
   if (authStore.authDisabled) {
-    return [{ label: "清除所有Token", key: "logout" }];
+    return [switchAccountMenu, { label: "清除所有Token", key: "logout" }];
   }
   return [
+    switchAccountMenu,
     {
       label: "修改密码",
       key: "changePassword",
@@ -410,8 +429,51 @@ const onLogout = async () => {
   router.replace("/login");
 };
 
+/** 顶部菜单直接切换游戏账户（Token），不用再回 Token 管理页重选/重新进入 */
+const switchAccount = async (tokenId) => {
+  const token = (tokenStore.gameTokens || []).find((t) => t.id === tokenId);
+  if (!token) {
+    message.warning("未找到该账户");
+    return;
+  }
+  if (tokenStore.selectedToken?.id === tokenId) {
+    message.info("当前已是该账户");
+    return;
+  }
+  const switched = tokenStore.selectToken(tokenId);
+  if (!switched) {
+    message.warning("该账户当前不可用（可能已在其他游戏窗口运行）");
+    return;
+  }
+  message.success(`已切换到 ${token.name || "新账户"}`);
+  const path = router.currentRoute.value.path.toLowerCase();
+  // 游戏页 / 在线游戏（自建、Cocos）：写入新账户 BIN 后重载页面，直接以新账户重新进入游戏
+  if (
+    path === "/game" ||
+    path === "/admin/game-cocos" ||
+    path === "/admin/game-custom"
+  ) {
+    try {
+      await launchSingleGame({ token, getArrayBuffer });
+    } catch {
+      /* 重载后由页面自行处理 */
+    }
+    window.location.reload();
+    return;
+  }
+  // 游戏功能页：重载后 onMounted 会自动用新账户建立连接
+  if (path === "/admin/game-features") {
+    window.location.reload();
+  }
+};
+
 // 方法
 const handleUserAction = async (key) => {
+  if (typeof key === "string" && key.startsWith("switchToken:")) {
+    const tokenId = key.slice("switchToken:".length);
+    if (tokenId && tokenId !== "none") await switchAccount(tokenId);
+    return;
+  }
   switch (key) {
     case "changePassword":
       showChangePassword.value = true;

@@ -40,15 +40,26 @@
     </template>
     <template #action>
       <a-button
+        v-if="!state.isRunning"
         type="primary"
-        :disabled="state.isRunning"
         secondary
         size="small"
         block
         data-testid="recruit-start-button"
         @click="handleHelper"
       >
-        {{ state.isRunning ? "运行中" : "开始招募" }}
+        开始招募
+      </a-button>
+      <a-button
+        v-else
+        type="error"
+        secondary
+        size="small"
+        block
+        data-testid="recruit-stop-button"
+        @click="stopHelper"
+      >
+        停止
       </a-button>
     </template>
   </MyCard>
@@ -93,6 +104,12 @@ const ownedRecruitCount = computed(() => dataList.value[0]?.count || 0);
 const state = ref({
   isRunning: false,
 });
+/** 中途停止标记：运行中点击「停止」后置 true，循环在下一批发请求前退出 */
+const stopRequested = ref(false);
+const stopHelper = () => {
+  if (!state.value.isRunning) return;
+  stopRequested.value = true;
+};
 
 const handleHelper = async () => {
   if (state.value.isRunning) {
@@ -118,10 +135,11 @@ const handleHelper = async () => {
 
   const tokenId = tokenStore.selectedToken.id;
   state.value.isRunning = true;
+  stopRequested.value = false;
   message.info("招募助手运行中");
 
   try {
-    await runInventoryVerifiedGameCommand({
+    const result = await runInventoryVerifiedGameCommand({
       tokenStore,
       tokenId,
       cmd: "hero_recruit",
@@ -131,16 +149,22 @@ const handleHelper = async () => {
       delayMs: HELPER_BATCH_DELAY_MS,
       createParams: (amount) => ({ recruitType: 1, recruitNumber: amount }),
       queryInventory: () => tokenStore.sendGetRoleInfo(tokenId),
+      shouldStop: () => stopRequested.value,
     });
 
     await tokenStore.sendMessage(tokenId, "role_getroleinfo");
     // 更新活动进度
     tokenStore.sendMessage(tokenId, "activity_get");
-    message.success("招募完毕");
+    if (result?.stopped) {
+      message.info(`招募已停止：已招募 ${result.completed}/${selectedNumber} 次`);
+    } else {
+      message.success("招募完毕");
+    }
   } catch (error) {
     message.error(`招募失败：${getErrorMessage(error)}`);
   } finally {
     state.value.isRunning = false;
+    stopRequested.value = false;
   }
 };
 </script>

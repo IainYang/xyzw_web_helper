@@ -22,6 +22,7 @@ import {
   getCurrentSeason,
   getGuessTabs,
 } from "@/utils/apexRules";
+import { createRewardAccumulator, formatRewardNames } from "@/utils/itemNames";
 
 /** 单次请求超时（ms） */
 const TIMEOUT_MS = 8000;
@@ -445,9 +446,7 @@ export function createTasksApex(deps) {
               got += 1;
               claimed[String(confId)] = true;
               log(
-                `任务 ${confId}（${rule.name}）领取成功：${rewards
-                  .map((item) => `${item.itemId}x${item.value}`)
-                  .join(" ")}`,
+                `任务 ${confId}（${rule.name}）领取成功：${formatRewardNames(rewards)}`,
                 "success",
               );
             } else {
@@ -480,6 +479,165 @@ export function createTasksApex(deps) {
         tokenStatus.value[tokenId] = "completed";
         log(
           got ? `领取完成，共 ${got} 个任务奖励` : "没有可领取的任务奖励",
+          got ? "success" : "warning",
+        );
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} ${label}失败: ${error.message || "未知错误"}`,
+          type: "error",
+        });
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
+    });
+
+    try {
+      await Promise.all(taskPromises);
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
+    message.success(`批量${label}结束`);
+  };
+
+  /**
+   * 赛事竞猜奖励一键领取（apex_guessclaim）。
+   *
+   * 抓包（2026-12-18 20:17:53，账号 ♪Iain）：
+   *   apex_guessclaim { scheduleId: 204, teamId: "" } → apex_guessclaimresp 288B
+   *   同一期只发一次、teamId 传空串，即由服务端按该期押注统一结算发放。
+   *
+   * 流程：先读 apex_getroleinfo，
+   *   · guessMap[scheduleId] = 本期押的队伍（没有押注的期次不会出现）；
+   *   · guessClaimMap[scheduleId] = { teamId: true }，有 true 即已领。
+   * 对每个未领取的期次调用 apex_guessclaim；未结算/没猜中/已领等会返回业务错误，
+   * 按文案软跳过，不中断其余期次；200400 走自适应限流重试，仍被限流则中止。
+   */
+  const batchApexClaimGuess = async () => {
+    if (isRunning.value || selectedTokens.value.length === 0) return;
+    isRunning.value = true;
+    shouldStop.value = false;
+    const label = "领取赛事竞猜奖励";
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      if (!token) {
+        tokenStatus.value[tokenId] = "failed";
+        return;
+      }
+
+      const log = (text, type = "info") =>
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: ${text}`,
+          type,
+        });
+
+      try {
+        await ensureConnection(tokenId);
+
+        const roleResp = await sendApex(
+          ApexAction.READ,
+          (queuedMs) =>
+            tokenStore.sendMessageWithPromise(
+              tokenId,
+              "apex_getroleinfo",
+              {},
+              TIMEOUT_MS + queuedMs,
+            ),
+          READ_MAX_RETRY,
+        );
+        const apexInfo = roleResp?.apexRoleInfo || {};
+        const guessMap = apexInfo.guessMap || {};
+        const claimMap = apexInfo.guessClaimMap || {};
+        const scheduleIds = Object.keys(guessMap)
+          .map(Number)
+          .filter((id) => id > 0)
+          .sort((a, b) => a - b);
+
+        if (!scheduleIds.length) {
+          tokenStatus.value[tokenId] = "completed";
+          log("没有竞猜记录，跳过", "warning");
+          return;
+        }
+        log(`共有 ${scheduleIds.length} 期竞猜记录：${scheduleIds.join(",")}`);
+
+        let got = 0;
+        let skip = 0;
+        let fail = 0;
+        let aborted = false;
+
+        for (const sid of scheduleIds) {
+          if (shouldStop.value || aborted) break;
+          const claimedMap = claimMap[sid] || claimMap[String(sid)] || {};
+          if (Object.values(claimedMap).includes(true)) {
+            skip++;
+            log(`期次 ${sid} 已领取，跳过`);
+            continue;
+          }
+          try {
+            const res = await sendApex(
+              ApexAction.READ,
+              (queuedMs) =>
+                tokenStore.sendMessageWithPromise(
+                  tokenId,
+                  "apex_guessclaim",
+                  { scheduleId: sid, teamId: "" },
+                  TIMEOUT_MS + queuedMs,
+                ),
+            );
+            const rewards = Array.isArray(res?.reward) ? res.reward : [];
+            const rewardText = rewards.length
+              ? `｜奖励 ${formatRewardNames(rewards)}`
+              : "";
+            got++;
+            log(`期次 ${sid} 领取成功${rewardText}`, "success");
+          } catch (error) {
+            const text = String(error.message || error);
+            const code = Number(error.code) || 0;
+            const clean = text.replace(/^服务器错误:\s*\d+\s*-\s*/, "");
+            if (isApexRateLimited(error)) {
+              aborted = true;
+              log(
+                `连续被服务器限流（200400），约 ${Math.ceil(apexCooldownLeft(ApexAction.READ) / 1000)}s 后可继续，本次中止剩余领取`,
+                "warning",
+              );
+            } else if (
+              /已领取|已经领取|已领|未中|没中|猜错|未猜中|未结算|未开奖|未结束|不能领取|不可领|不符合|没有奖励|无奖励/.test(
+                text,
+              )
+            ) {
+              skip++;
+              log(`期次 ${sid} 暂不可领：${clean}`, "warning");
+            } else {
+              fail++;
+              log(
+                `期次 ${sid} 领取失败${code ? `（${code}）` : ""}：${clean}`,
+                "error",
+              );
+            }
+          }
+          // apex_* 有频控（200400 操作太快），逐期之间留间隔
+          await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+
+        tokenStatus.value[tokenId] = "completed";
+        log(
+          got ? `领取完成：成功${got} 跳过${skip} 失败${fail}` : `没有可领取的竞猜奖励（跳过${skip} 失败${fail}）`,
           got ? "success" : "warning",
         );
       } catch (error) {
@@ -628,7 +786,7 @@ export function createTasksApex(deps) {
         );
         const rewards = res?.reward || [];
         const rewardText = rewards.length
-          ? `｜奖励 ${rewards.map((item) => `${item.itemId}x${item.value}`).join(" ")}`
+          ? `｜奖励 ${formatRewardNames(rewards)}`
           : "";
         tokenStatus.value[tokenId] = "completed";
         log(
@@ -668,9 +826,270 @@ export function createTasksApex(deps) {
     message.success(`批量${label}结束`);
   };
 
+  /**
+   * 盐山商店一键兑换（apex_buy）。
+   *
+   * 抓包（2026-12-18 21:29，账号 ♪Iain）：
+   *   apex_buy { shopId: 1, buyCnt: 1 }
+   *   → apex_buyresp { role: { items: { "15001": {quantity}, "16002": {quantity} } },
+   *                    reward: [{ type:3, itemId:15001, value:1000 }],
+   *                    apexRoleInfo: { buyRecord: { "1": 1 } } }
+   *
+   * 商品配置来自实机商店截图与实测：
+   *   shopId 1 成长脆饼（20 盐山金币/次，每次 x1000，每月限购 25 次）
+   *   shopId 2 幻彩灵果（20 盐山金币/次，每次 x20，每月限购 75 次）
+   *   （四圣转星镜 1500 金币/次，单价太高，不参与批量兑换）
+   *
+   * 说明：apexRoleInfo.buyRecord 记录的是「本月已购次数」，商店界面显示的
+   * 「每月限购」是剩余可购次数（如成长脆饼买了 1 次后显示 24 / 25）。
+   * 一次执行只兑换所选目标（targetShopId）；次数可选，留空按剩余限购与
+   * 盐山金币余额尽量买。
+   */
+  const APEX_SHOP_CURRENCY_ID = 16002; // 盐山金币
+  const APEX_SHOP_GOODS = [
+    { shopId: 1, name: "成长脆饼", cost: 20, perBuy: 1000, monthlyLimit: 25 },
+    { shopId: 2, name: "幻彩灵果", cost: 20, perBuy: 20, monthlyLimit: 75 },
+  ];
+
+  /**
+   * @param {number} [targetShopId] 兑换目标 shopId（1 成长脆饼 / 2 幻彩灵果，默认 1）
+   * @param {number|null} [count] 本次最多兑换次数；留空/0 表示按限购与金币尽量买
+   */
+  const batchApexShopBuy = async (targetShopId = 1, count = null) => {
+    const goods = APEX_SHOP_GOODS.find(
+      (item) => item.shopId === Number(targetShopId),
+    );
+    if (!goods) {
+      message.warning("未选择有效的兑换目标（可选：成长脆饼 / 幻彩灵果）");
+      return;
+    }
+    const wantCount = Math.max(0, Math.floor(Number(count) || 0));
+    if (isRunning.value || selectedTokens.value.length === 0) return;
+    isRunning.value = true;
+    shouldStop.value = false;
+    const label = "兑换盐山商店";
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      if (!token) {
+        tokenStatus.value[tokenId] = "failed";
+        return;
+      }
+      const log = (text, type = "info") =>
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: ${text}`,
+          type,
+        });
+
+      try {
+        await ensureConnection(tokenId);
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+        // 1) 盐山金币余额（role.items[16002]）
+        const roleResp = await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "role_getroleinfo",
+          {},
+          TIMEOUT_MS * 2,
+        );
+        let gold = Number(
+          roleResp?.role?.items?.[String(APEX_SHOP_CURRENCY_ID)]?.quantity || 0,
+        );
+        log(`盐山金币余额 ${gold}`);
+
+        // 2) 已购记录 apexRoleInfo.buyRecord（shopId → 本月已购次数）
+        const apexResp = await sendApex(
+          ApexAction.READ,
+          (queuedMs) =>
+            tokenStore.sendMessageWithPromise(
+              tokenId,
+              "apex_getroleinfo",
+              {},
+              TIMEOUT_MS + queuedMs,
+            ),
+          READ_MAX_RETRY,
+        );
+        const buyRecord = {
+          ...(apexResp?.apexRoleInfo?.buyRecord || {}),
+        };
+
+        if (gold <= 0) {
+          tokenStatus.value[tokenId] = "completed";
+          log("没有盐山金币，跳过兑换", "warning");
+          return;
+        }
+
+        const gotAcc = createRewardAccumulator();
+        let boughtCount = 0;
+        let spent = 0;
+        let aborted = false;
+
+        const buy = async (shopId, buyCnt) =>
+          sendApex(ApexAction.READ, (queuedMs) =>
+            tokenStore.sendMessageWithPromise(
+              tokenId,
+              "apex_buy",
+              { shopId, buyCnt },
+              TIMEOUT_MS + queuedMs,
+            ),
+          );
+
+        if (shouldStop.value) return;
+        const already = Number(buyRecord[String(goods.shopId)] || 0);
+        const leftByLimit = Math.max(0, goods.monthlyLimit - already);
+        log(
+          `${goods.name}：本月已购 ${already}/${goods.monthlyLimit} 次，盐山金币 ${gold}`,
+        );
+        if (leftByLimit <= 0) {
+          tokenStatus.value[tokenId] = "pending";
+          log(
+            `${goods.name} 本月限购已用完（${goods.monthlyLimit} 次）`,
+            "warning",
+          );
+          return;
+        }
+        if (wantCount > leftByLimit) {
+          log(
+            `设定 ${wantCount} 次超过本月剩余限购 ${leftByLimit} 次，按剩余限购处理`,
+            "warning",
+          );
+        }
+        const limitByCount =
+          wantCount > 0 ? Math.min(wantCount, leftByLimit) : leftByLimit;
+        const canBuy = Math.min(limitByCount, Math.floor(gold / goods.cost));
+        if (canBuy <= 0) {
+          tokenStatus.value[tokenId] = "pending";
+          log(
+            `${goods.name} 盐山金币不足（需 ${goods.cost}/次，剩 ${gold}），跳过`,
+            "warning",
+          );
+          return;
+        }
+        if (canBuy < limitByCount) {
+          log(
+            `盐山金币只够买 ${Math.floor(gold / goods.cost)} 次，本次按 ${canBuy} 次处理`,
+            "warning",
+          );
+        }
+
+        let bought = 0;
+        let lastRes = null;
+        // 先尝试一次买齐；若被服务端拒绝（单次 buyCnt 上限等），降级为逐份买
+        try {
+          lastRes = await buy(goods.shopId, canBuy);
+          bought = canBuy;
+          gotAcc.add(lastRes?.reward);
+        } catch (error) {
+          if (isApexRateLimited(error)) {
+            aborted = true;
+            log(`${goods.name} 兑换被限流（200400），中止`, "warning");
+          } else {
+            const reason = String(error.message || error)
+              .replace(/^服务器错误:\s*\d+\s*-\s*/, "")
+              .slice(0, 60);
+            log(
+              `${goods.name} 一次买 ${canBuy} 份未成功（${reason}），改为逐份购买`,
+              "warning",
+            );
+            for (let i = 0; i < canBuy; i += 1) {
+              if (shouldStop.value || aborted || gold < goods.cost) break;
+              try {
+                lastRes = await buy(goods.shopId, 1);
+                bought += 1;
+                gotAcc.add(lastRes?.reward);
+                const realGold = Number(
+                  lastRes?.role?.items?.[String(APEX_SHOP_CURRENCY_ID)]
+                    ?.quantity,
+                );
+                if (Number.isFinite(realGold) && realGold >= 0) {
+                  gold = realGold;
+                } else {
+                  gold -= goods.cost;
+                }
+              } catch (err) {
+                if (isApexRateLimited(err)) {
+                  aborted = true;
+                  log(
+                    `${goods.name} 逐份购买被限流（200400），中止剩余兑换`,
+                    "warning",
+                  );
+                } else {
+                  const reason2 = String(err.message || err)
+                    .replace(/^服务器错误:\s*\d+\s*-\s*/, "")
+                    .slice(0, 60);
+                  log(`${goods.name} 购买失败：${reason2}`, "warning");
+                }
+                break;
+              }
+              await sleep(500);
+            }
+          }
+        }
+
+        if (bought > 0) {
+          boughtCount = bought;
+          spent = goods.cost * bought;
+          buyRecord[String(goods.shopId)] = already + bought;
+          const realGold = Number(
+            lastRes?.role?.items?.[String(APEX_SHOP_CURRENCY_ID)]?.quantity,
+          );
+          if (Number.isFinite(realGold) && realGold >= 0) {
+            gold = realGold;
+          } else {
+            gold -= goods.cost * bought;
+          }
+          log(
+            `${goods.name} 兑换 ${bought} 次（每次 x${goods.perBuy}）：花费 盐山金币x${goods.cost * bought}，获得 ${formatRewardNames(lastRes?.reward || [])}`,
+            "success",
+          );
+        }
+
+        tokenStatus.value[tokenId] = boughtCount ? "completed" : "pending";
+        log(
+          boughtCount
+            ? `兑换完成：${goods.name} ×${boughtCount} 次（共 ${goods.perBuy * boughtCount} 个），花费 盐山金币x${spent}，剩余 ${gold}，获得 ${gotAcc.format()}`
+            : `${goods.name} 未兑换成功`,
+          boughtCount ? "success" : "warning",
+        );
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} ${label}失败: ${error.message || "未知错误"}`,
+          type: "error",
+        });
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
+    });
+
+    try {
+      await Promise.all(taskPromises);
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
+    message.success(`批量${label}结束`);
+  };
+
   return {
     batchApexGuess,
     batchApexClaimTasks,
+    batchApexClaimGuess,
     batchApexVote,
+    batchApexShopBuy,
   };
 }

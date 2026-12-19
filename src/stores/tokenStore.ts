@@ -6,9 +6,9 @@ import { computed, ref, watch } from "vue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import router from "@/router";
 import { g_utils } from "@/utils/bonProtocol";
+import { logInfo } from "@/utils/frontendLog";
 import { gameReservations, isGameTokenRunning } from "@/utils/gameReservations";
 
-import { logInfo } from "@/utils/frontendLog";
 import { gameLogger, tokenLogger, wsLogger } from "@/utils/logger";
 import { generateRandomSeed } from "@/utils/randomSeed";
 import {
@@ -702,20 +702,27 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 更新跨标签页连接状态
+  // 注意：不能每次 new 一个 useLocalStorage 来写（key 已存在时它的 value 是旧值，
+  // 不会写入这次传入的 action），否则 localStorage 里的 ws_connection_* 永远停在
+  // 第一次的状态，其它标签页读到的 action/timestamp 全是过期的。这里直接 setItem。
   const updateCrossTabConnectionState = (
     tokenId: string,
     action: string,
     sessionId: string = currentSessionId,
   ) => {
-    const state = useLocalStorage(`ws_connection_${tokenId}`, {
+    const state = {
       action, // 'connecting', 'connected', 'disconnecting', 'disconnected'
       sessionId,
       timestamp: Date.now(),
       url: window.location.href,
-    });
-
+    };
+    try {
+      localStorage.setItem(`ws_connection_${tokenId}`, JSON.stringify(state));
+    } catch {
+      /* 存储不可用时忽略（仅影响跨标签协调） */
+    }
     if (activeConnections.value) {
-      activeConnections.value[tokenId] = state.value;
+      activeConnections.value[tokenId] = state;
     }
   };
 
@@ -734,6 +741,17 @@ export const useTokenStore = defineStore("tokens", () => {
           isDifferentSession &&
           (state.action === "connecting" || state.action === "connected")
         ) {
+          // 前台页面优先：用户正在看的标签页允许接管连接（另一后台标签页会收到
+          // storage 事件后自动让位）；后台标签页不再抢占前台页面的连接。
+          if (
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible"
+          ) {
+            wsLogger.info(
+              `其他标签页有活跃连接，但本页在前台，允许接管: ${tokenId}`,
+            );
+            return null;
+          }
           wsLogger.debug(`检测到其他标签页的活跃连接: ${tokenId}`);
           return state;
         }
@@ -1539,6 +1557,17 @@ export const useTokenStore = defineStore("tokens", () => {
               newState.sessionId !== currentSessionId &&
               localConnection?.status === "connected"
             ) {
+              // 前台页面优先：用户正在看的标签页不主动断开（避免两个标签页
+              // 互相把对方踢掉、连接反复断线）；后台标签页让位给新的连接。
+              if (
+                typeof document !== "undefined" &&
+                document.visibilityState === "visible"
+              ) {
+                wsLogger.info(
+                  `其他标签页连接了同一 token，本页在前台保持连接: ${tokenId}`,
+                );
+                return;
+              }
               wsLogger.info(
                 `检测到其他标签页已连接同一token，关闭本地连接: ${tokenId}`,
               );

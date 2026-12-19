@@ -143,9 +143,13 @@ export function createTasksActivity(deps) {
           if (sign || warOrder) {
             try {
               const act = await send("activity_get", {});
+              // 限时活动通行证 id 为 7 位（如 2612111）；warOrderActivityInfo 里还有常驻通行证
+              // id（1 / 1003 等），必须过滤掉，否则会误把常驻 id 当成活动 id
               const ids = Object.keys(
                 act?.activity?.warOrderActivityInfo || {},
-              ).map(Number);
+              )
+                .map(Number)
+                .filter((id) => id >= 1000000);
               warOrderActId = ids.sort((a, b) => b - a)[0] || 0;
             } catch {
               warOrderActId = 0;

@@ -22,6 +22,24 @@
   // 本地会话统一使用远超校验窗口（15 分钟）的过期时间。
   const FAR_FUTURE_MS = Date.now() + 3650 * 24 * 60 * 60 * 1000;
 
+  // 安装隔离桥前先记住原生 Storage 方法与底层 localStorage：
+  // 桥会改写 Storage.prototype（实例方法被代理到当前 scope），
+  // 回收其它 scope 数据时必须绕开代理直接操作底层。
+  const rawLocalStorage = root.localStorage;
+  const rawStorageApi = (() => {
+    try {
+      const proto = root.Storage && root.Storage.prototype;
+      if (!proto) return null;
+      return {
+        removeItem: proto.removeItem,
+        key: proto.key,
+        getLength: Object.getOwnPropertyDescriptor(proto, "length")?.get,
+      };
+    } catch {
+      return null;
+    }
+  })();
+
   const search = new URLSearchParams(root.location.search);
   const scopes = search.getAll("scope");
   const binIds = search.getAll("bin_id");
@@ -118,6 +136,61 @@
     ? root.ALT_CONFIG.skipH5Auth !== false
     : true;
   if (!skipH5Auth) return;
+
+  // ── deviceId 兜底 ──────────────────────────────────────────────
+  // 实测（2026-12-18）：历史 multi-game scope 把 localStorage 配额写满后，
+  // session-gate 写 xyfb_h5_device_id 会抛 QuotaExceeded → deviceId 为空 →
+  // 直接报「缺少有效的 H5 启动会话，请从角色管理页面重新打开。」
+  // 这里提前预置 deviceId；写不进去时回收其它 scope 的隔离数据再重试。
+  const DEVICE_ID_KEY = "xyfb_h5_device_id";
+
+  /** 回收底层 localStorage 中除 keepScope 外的 multi-game 隔离数据 */
+  function pruneOtherScopes(keepScope) {
+    if (!rawStorageApi || typeof rawStorageApi.key !== "function") return 0;
+    try {
+      const keys = [];
+      const len = Number(rawStorageApi.getLength?.call(rawLocalStorage) || 0);
+      for (let i = 0; i < len; i += 1) {
+        const key = rawStorageApi.key.call(rawLocalStorage, i);
+        if (!key || !key.startsWith("multi-game:")) continue;
+        if (keepScope && key.startsWith(`multi-game:${keepScope}:`)) continue;
+        keys.push(key);
+      }
+      for (const key of keys) {
+        rawStorageApi.removeItem.call(rawLocalStorage, key);
+      }
+      return keys.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  function ensureDeviceId() {
+    try {
+      const current = root.localStorage.getItem(DEVICE_ID_KEY) || "";
+      if (/^[A-Za-z0-9_-]{16,128}$/.test(current)) return;
+      let id = "";
+      const chars =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+      for (let i = 0; i < 32; i += 1) {
+        id += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      try {
+        root.localStorage.setItem(DEVICE_ID_KEY, id);
+        return;
+      } catch {
+        // 配额已满：回收其它 scope 的数据（保留当前 scope）后重试
+      }
+      pruneOtherScopes(isMulti ? scope : "");
+      try {
+        root.localStorage.setItem(DEVICE_ID_KEY, id);
+      } catch {
+        /* 仍写不进就交给 session-gate 的原生提示 */
+      }
+    } catch {
+      /* ignore */
+    }
+  }
 
   const bin = resolveBin();
   if (!bin) {
@@ -259,4 +332,7 @@
     };
     root.setTimeout(pollReady, 1000);
   }
+
+  // 5) 无论单账号还是多开，都在 session-gate 运行前保证 deviceId 可读
+  ensureDeviceId();
 })(globalThis);

@@ -138,6 +138,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
 import { legacycolor as rawLegacyColor } from "@/utils/HeroList";
+import { ITEM_NAMES, itemName } from "@/utils/itemNames";
 
 defineProps<{ visible?: boolean; embedded?: boolean }>();
 
@@ -296,6 +297,8 @@ const diamondBagFromItems = computed(() => getItemCount(items.value, 3002)); // 
 const purpleFragmentFromItems = computed(() => getItemCount(items.value, 3005)); // 紫色随机碎片
 const orangeFragmentFromItems = computed(() => getItemCount(items.value, 3006)); // 橙色随机碎片
 const redFragmentFromItems = computed(() => getItemCount(items.value, 3007)); // 红色随机碎片
+const spookyPackFromItems = computed(() => getItemCount(items.value, 37005)); // 怪异礼包
+const peachPackFromItems = computed(() => getItemCount(items.value, 36001)); // 蟠桃礼包
 const ironBagFromItems = computed(() => getItemCount(items.value, 3008)); // 精铁袋子
 const advanceBagFromItems = computed(() => getItemCount(items.value, 3009)); // 进阶袋子
 const nightmareBagFromItems = computed(() => getItemCount(items.value, 3010)); // 梦魇袋子
@@ -375,6 +378,42 @@ const display = (n: number | null | undefined) =>
   n == null ? "-" : formatNumber(Number(n));
 const getRawValue = (n: number | null | undefined) =>
   n == null ? 0 : Number(n);
+/**
+ * 固定资源清单里已单独展示的 itemId：
+ * 其它背包物品（未收录的礼包/碎片/道具）会在 resList 里动态追加展示，
+ * 名称取 itemNames 的中文名，未知时显示「物品{itemId}」，后续再补文字说明。
+ */
+const FIXED_ITEM_IDS = new Set([
+  1001, 1003, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1016, 1017,
+  1019, 1020, 1021, 1022, 1023, 1026, 1033, 1035, 2101, 3001, 3002, 3005, 3006,
+  3007, 3008, 3009, 3010, 3011, 3012, 3020, 3021, 3201, 3302, 35002, 35009,
+  10002, 10003, 10101, 2001, 2002, 2003, 2004, 2005, 36001, 37005,
+]);
+
+/** 把 role.items（对象或数组结构）摊平成 [itemId, quantity] 列表 */
+function listBagEntries(rawItems: any): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  if (!rawItems) return out;
+  const readQty = (node: any) =>
+    node == null
+      ? 0
+      : typeof node === "number"
+        ? node
+        : Number(node.quantity ?? node.num ?? node.count ?? 0) || 0;
+  if (Array.isArray(rawItems)) {
+    for (const node of rawItems) {
+      const id = Number(node?.itemId ?? node?.id);
+      if (Number.isFinite(id)) out.push([id, readQty(node)]);
+    }
+    return out;
+  }
+  for (const [key, node] of Object.entries(rawItems)) {
+    const id = Number((node as any)?.itemId ?? (node as any)?.id ?? key);
+    if (Number.isFinite(id)) out.push([id, readQty(node)]);
+  }
+  return out;
+}
+
 const resList = computed(() => {
   const allResources = [
     { label: "金币", value: formatNumber(gold.value), raw: gold.value },
@@ -443,6 +482,16 @@ const resList = computed(() => {
       label: "金砖袋子",
       value: display(diamondBagFromItems.value as any),
       raw: getRawValue(diamondBagFromItems.value as any),
+    },
+    {
+      label: "怪异礼包",
+      value: display(spookyPackFromItems.value as any),
+      raw: getRawValue(spookyPackFromItems.value as any),
+    },
+    {
+      label: "蟠桃礼包",
+      value: display(peachPackFromItems.value as any),
+      raw: getRawValue(peachPackFromItems.value as any),
     },
     {
       label: "紫色随机碎片",
@@ -610,6 +659,18 @@ const resList = computed(() => {
       raw: getRawValue(cheerCoinFromItems.value as any),
     },
   ];
+
+  // 未收录在固定清单中、但 itemNames 里已标记中文名的背包物品也展示；
+  // 未标记名称（会显示成「物品{id}」）的原始道具不展示，避免列表过多
+  for (const [id, qty] of listBagEntries(items.value)) {
+    if (qty <= 0 || FIXED_ITEM_IDS.has(id)) continue;
+    if (!Object.prototype.hasOwnProperty.call(ITEM_NAMES, id)) continue;
+    allResources.push({
+      label: itemName(id),
+      value: formatNumber(qty),
+      raw: qty,
+    });
+  }
 
   // 分组：非零资源和零资源
   const nonZero = allResources.filter((res) => res.raw > 0);

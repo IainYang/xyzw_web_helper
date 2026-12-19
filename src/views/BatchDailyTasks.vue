@@ -636,6 +636,13 @@
                 </n-button>
                 <n-button
                   size="small"
+                  @click="batchOpenGiftPacks"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键开碎片/福袋/礼包
+                </n-button>
+                <n-button
+                  size="small"
                   @click="openHelperModal('fish')"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -690,7 +697,24 @@
                 >
                   一键购买俱乐部5皮肤币
                 </n-button>
+                <n-button
+                  size="small"
+                  @click="batchClaimMajorEventReward"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键领取大事件奖励
+                </n-button>
               </n-space>
+              <div class="pkroom-hint">
+                大事件奖励走 `legion_claimwarrankreward { date }`（date 为结算日期
+                YYYY/MM/DD）：先读 `role_getroleinfo` 的 statistics（`war:rank:reward:YYYY/MM/DD`
+                即已领记录），跳过已领期次，其余历史期次逐期补领（每期间隔 0.9s，遇 200400
+                限流立即中止剩余期次）；未参加/无资格会返回业务错误并按“跳过”处理。
+                <br />
+                一键开碎片/福袋/礼包走 `item_openpack { itemId, number, index: 0 }`：读取背包后依次开启
+                怪异礼包(37005)、蟠桃礼包(36001)、金砖福袋(3002)、随机紫/橙/红将碎片(3005/3006/3007)、
+                精铁/进阶石/晶石/白玉/扳手福袋(3008~3012)，有多少开多少，日志给每条奖励摘要与合计。
+              </div>
             </n-tab-pane>
             <n-tab-pane name="legacy" tab="功法">
               <n-space>
@@ -745,36 +769,105 @@
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="pkroom" tab="赛事">
-              <n-space>
-                <n-button
-                  size="small"
-                  @click="batchAppointPkRoom"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键预约赛事活动
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchApexClaimTasks"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键领取赛事每日奖励
-                </n-button>
-                <n-select
-                  v-model:value="voteRank"
-                  size="small"
-                  style="width: 96px"
-                  :options="voteRankOptions"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                />
-                <n-button
-                  size="small"
-                  @click="batchApexVote(voteRank)"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键助威（第{{ voteRank }}名）
-                </n-button>
-              </n-space>
+              <div class="pk-line">
+                <n-space align="center" :size="8">
+                  <n-button
+                    size="small"
+                    @click="batchAppointPkRoom"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键预约赛事活动
+                  </n-button>
+                  <n-button
+                    size="small"
+                    @click="batchApexClaimTasks"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键领取赛事每日奖励
+                  </n-button>
+                  <n-button
+                    size="small"
+                    @click="batchApexClaimGuess"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键领取赛事竞猜奖励
+                  </n-button>
+                </n-space>
+              </div>
+              <div class="pk-line">
+                <span class="pk-label">助威：</span>
+                <n-space align="center" :size="8">
+                  <n-select
+                    v-model:value="voteRank"
+                    size="small"
+                    style="width: 96px"
+                    :options="voteRankOptions"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  />
+                  <n-button
+                    size="small"
+                    @click="batchApexVote(voteRank)"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键助威（第{{ voteRank }}名）
+                  </n-button>
+                </n-space>
+              </div>
+              <div class="pk-line">
+                <span class="pk-label">竞猜：</span>
+                <n-space align="center" :size="8">
+                  <n-popselect
+                    :value="footballPick"
+                    :options="footballPickOptions"
+                    trigger="click"
+                    @update:value="onFootballPickChange"
+                  >
+                    <n-button
+                      size="small"
+                      :disabled="isRunning || selectedTokens.length === 0"
+                    >
+                      一键竞猜({{ footballPickLabel }})
+                    </n-button>
+                  </n-popselect>
+                  <n-button
+                    size="small"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                    @click="batchApexGuess()"
+                  >
+                    逐鹿盐山竞猜
+                  </n-button>
+                </n-space>
+              </div>
+              <div class="pk-line">
+                <span class="pk-label">兑换：</span>
+                <n-space align="center" :size="8">
+                  <n-select
+                    v-model:value="apexShopTarget"
+                    size="small"
+                    style="width: 168px"
+                    :options="apexShopGoodsOptions"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  />
+                  <n-input-number
+                    v-model:value="apexShopCount"
+                    size="small"
+                    :min="1"
+                    :max="999"
+                    :precision="0"
+                    :show-button="false"
+                    placeholder="次数(留空=买满)"
+                    style="width: 120px"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  />
+                  <n-button
+                    size="small"
+                    @click="batchApexShopBuy(apexShopTarget, apexShopCount)"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键兑换盐山商店
+                  </n-button>
+                </n-space>
+              </div>
               <div class="pkroom-hint">
                 预约服务端当前推送的赛事（`pkroom_appoint`，请求体为空）。成功后开赛
                 可领奖励；已预约的账号会显示"已预约"并跳过，日志里会带上房间名与开赛时间。
@@ -782,6 +875,13 @@
                 每日奖励走 `apex_taskclaim { confId }`：先读
                 `apex_getroleinfo`， 已领取的（taskClaimedMap）和进度为 0
                 的（taskProgress）直接跳过，只领真正可领的任务。
+                <br />
+                竞猜奖励走 `apex_guessclaim { scheduleId, teamId: "" }`：先从
+                `apex_getroleinfo` 读 guessMap/guessClaimMap，已领期次跳过，其余期次逐期尝试，未结算/未猜中按提示跳过。
+                <br />
+                盐山商店兑换走 `apex_buy { shopId, buyCnt }`：可选目标
+                「成长脆饼」（shopId 1，20 金币/次 ×1000，月限购 25 次）或
+                「幻彩灵果」（shopId 2，20 金币/次 ×20，月限购 75 次）；次数留空 = 按剩余限购与盐山金币余额尽量买。四圣转星镜（1500 金币/次）不参与批量兑换。
               </div>
             </n-tab-pane>
             <n-tab-pane name="nightmare" tab="十殿">
@@ -841,13 +941,16 @@
                     size="small"
                     type="primary"
                     @click="batchActivityAll(activityOptions)"
-                    :disabled="isRunning || selectedTokens.length === 0"
+                    :disabled="
+                      isRunning ||
+                      selectedTokens.length === 0 ||
+                      !isActivityOnline
+                    "
                   >
                     一键当前活动
                   </n-button>
-                  <span class="pkroom-hint">
-                    活动 id 按当天日期推导（261211 = 26/12/11），签到 id =
-                    日期+5
+                  <span v-if="!isActivityOnline" class="pkroom-hint">
+                    当前限时活动未开启/已下线，按钮已置灰；活动再次开启后会自动恢复
                   </span>
                 </n-space>
                 <n-space>
@@ -860,7 +963,11 @@
                       <n-button
                         size="small"
                         type="warning"
-                        :disabled="isRunning || selectedTokens.length === 0"
+                        :disabled="
+                          isRunning ||
+                          selectedTokens.length === 0 ||
+                          !isActivityOnline
+                        "
                       >
                         全部抽完（最后一天用）
                       </n-button>
@@ -3245,7 +3352,9 @@ import {
   createTasksHangUp,
   createTasksItem,
   createTasksLegacy,
+  createTasksMajorEvent,
   createTasksNightmareReward,
+  createTasksOpenPacks,
   createTasksPkRoom,
   createTasksStarChallenge,
   createTasksStore,
@@ -4900,6 +5009,9 @@ onMounted(() => {
   loadTaskTemplates();
   // 监听Token刷新等待事件
   $emit.on("token:refresh:waiting", handleTokenRefreshWaiting);
+  // 监听 activity_getresp：判断当前限时活动是否在线（活动下线时按钮置灰）
+  $emit.on("activity_getresp", onActivityGetResp);
+  refreshActivityOnline();
 });
 
 // Cleanup countdown interval on unmount
@@ -4911,6 +5023,7 @@ onBeforeUnmount(() => {
 
   // 移除Token刷新等待事件监听
   $emit.off("token:refresh:waiting", handleTokenRefreshWaiting);
+  $emit.off("activity_getresp", onActivityGetResp);
 
   // Cleanup task scheduler intervals
   if (intervalId.value) {
@@ -4960,7 +5073,11 @@ function getScheduledTask(taskName) {
     startBatch,
     batchAppointPkRoom,
     batchApexClaimTasks,
+    batchApexClaimGuess,
     batchApexVote,
+    batchApexShopBuy,
+    batchOpenGiftPacks,
+    batchClaimMajorEventReward,
     batchNightmareReward,
     batchStarChallengeReward,
     batchActivityAll,
@@ -6481,6 +6598,10 @@ const { batchAppointPkRoom } = tasksPkRoom;
 
 const tasksNightmareReward = createTasksNightmareReward(createTaskDeps());
 const { batchNightmareReward } = tasksNightmareReward;
+const tasksMajorEvent = createTasksMajorEvent(createTaskDeps());
+const { batchClaimMajorEventReward } = tasksMajorEvent;
+const tasksOpenPacks = createTasksOpenPacks(createTaskDeps());
+const { batchOpenGiftPacks } = tasksOpenPacks;
 const tasksStarChallenge = createTasksStarChallenge(createTaskDeps());
 const { batchStarChallengeReward } = tasksStarChallenge;
 const activityOptions = ref({
@@ -6492,8 +6613,49 @@ const activityOptions = ref({
 const tasksActivity = createTasksActivity(createTaskDeps());
 const { batchActivityAll, batchActivityDrawAll } = tasksActivity;
 
+/* ---------- 当前限时活动在线检测（活动下线后「活动」页签按钮置灰，再开自动恢复） ----------
+ * 判定依据：activity_getresp → activity.warOrderActivityInfo 里的 7 位活动 id（如 2612111）。
+ * 活动在线时该 key 存在；下线后只剩常驻通行证（1 / 1003 等），视为不在线。
+ */
+const activityActId = ref(0);
+const isActivityOnline = computed(() => activityActId.value > 0);
+
+function onActivityGetResp(data) {
+  const body = data?.body || {};
+  const info =
+    body?.activity?.warOrderActivityInfo || body?.warOrderActivityInfo || {};
+  const ids = Object.keys(info)
+    .map(Number)
+    .filter((id) => id >= 1000000);
+  activityActId.value = ids.length ? Math.max(...ids) : 0;
+}
+
+async function refreshActivityOnline() {
+  const tokenId = tokenStore.selectedToken?.id;
+  if (!tokenId) return;
+  try {
+    if (tokenStore.getWebSocketStatus?.(tokenId) !== "connected") return;
+    await tokenStore.sendMessageWithPromise(tokenId, "activity_get", {}, 10000);
+  } catch {
+    /* 忽略：事件到达时会自动更新 */
+  }
+}
+
+watch(
+  () => tokenStore.selectedToken?.id,
+  () => {
+    refreshActivityOnline();
+  },
+);
+
 const tasksApex = createTasksApex(createTaskDeps());
-const { batchApexGuess, batchApexClaimTasks, batchApexVote } = tasksApex;
+const {
+  batchApexGuess,
+  batchApexClaimTasks,
+  batchApexClaimGuess,
+  batchApexVote,
+  batchApexShopBuy,
+} = tasksApex;
 
 // 助威目标名次（按票数倒序，默认第 1 名），对应界面「第1组」里的第 N 行
 const voteRank = ref(1);
@@ -6501,6 +6663,14 @@ const voteRankOptions = Array.from({ length: 7 }, (_, index) => ({
   label: `第${index + 1}名`,
   value: index + 1,
 }));
+
+// 盐山商店兑换目标（批量只含成长脆饼 / 幻彩灵果；四圣转星镜 1500 金币/次，不参与批量）
+const apexShopGoodsOptions = [
+  { label: "成长脆饼（20 金币 ×1000）", value: 1 },
+  { label: "幻彩灵果（20 金币 ×20）", value: 2 },
+];
+const apexShopTarget = ref(1);
+const apexShopCount = ref(null);
 
 const tasksCampChallenge = createTasksCampChallenge(createTaskDeps());
 const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } =
@@ -6665,6 +6835,23 @@ const stopBatch = () => {
   font-size: 12px;
   line-height: 1.6;
   color: #6b7280;
+}
+
+/* 赛事页签分行布局：第一行一键领取类按钮，第二行助威，第三行兑换 */
+.pk-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.pk-label {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary, #6b7280);
+  white-space: nowrap;
 }
 
 .batch-daily-tasks {

@@ -222,6 +222,11 @@ export function registerDefaultCommands(reg) {
     .register("legion_getarearank")
     .register("saltroad_getsaltroadwartotalrank")
     .register("legionwar_getgoldmonthwarrank")
+    // 大事件（军团战）排名奖励领取：按结算日期 date "YYYY/MM/DD" 领取
+    .register("legion_claimwarrankreward", { date: "" })
+    .register("legionwar_getmajoreventslist", { date: "" })
+    // 逐鹿盐山商店兑换：shopId 商品编号，buyCnt 购买次数
+    .register("apex_buy", { shopId: 0, buyCnt: 1 })
     .register("legion_getopponent")
     .register("club_getinfo")
     .register("club_gettargetteam")
@@ -524,6 +529,8 @@ export function registerDefaultCommands(reg) {
     // 逐鹿盐山竞猜
     .register("apex_getroleinfo")
     .register("apex_taskclaim", { confId: 0 })
+    // 竞猜领奖（抓包 2026-12-18：apex_guessclaim { scheduleId: 204, teamId: "" }）
+    .register("apex_guessclaim", { scheduleId: 0, teamId: "" })
     .register("apex_getguesslist", { scheduleId: 0, idx: 0 })
     .register("apex_guess", { teamId: "" })
     .register("apex_get64oppomap", { scheduleId: 0, groupId: 0 })
@@ -1368,6 +1375,9 @@ export class XyzwWebSocketClient {
       collection_claimfreerewardresp: "collection_claimfreereward",
       legion_getarearankresp: "legion_getarearank",
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
+      legion_claimwarrankrewardresp: "legion_claimwarrankreward",
+      legionwar_getmajoreventslistresp: "legionwar_getmajoreventslist",
+      apex_buyresp: "apex_buy",
       nightmare_getroleinforesp: "nightmare_getroleinfo",
       nightmare_claimweekrewardresp: "nightmare_claimweekreward",
       nightmare_clickturntableresp: "nightmare_clickturntable",
@@ -1383,6 +1393,7 @@ export class XyzwWebSocketClient {
       role_getroleinforesp: "role_getroleinfo",
       apex_getroleinforesp: "apex_getroleinfo",
       apex_taskclaimresp: "apex_taskclaim",
+      apex_guessclaimresp: "apex_guessclaim",
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
       apex_get64oppomapresp: "apex_get64oppomap",
@@ -1392,7 +1403,12 @@ export class XyzwWebSocketClient {
       friend_batchresp: "friend_batch",
       system_claimhanguprewardresp: "system_claimhangupreward",
       system_hangupupgraderesp: "system_hangupupgrade",
-      item_openboxresp: ["item_openbox", "item_batchclaimboxpointreward"],
+      item_openboxresp: [
+        "item_openbox",
+        "item_batchclaimboxpointreward",
+        // 开礼包/福袋/碎片（item_openpack）的回执 cmd 复用 item_openboxresp
+        "item_openpack",
+      ],
       item_consumeresp: "item_consume",
       bottlehelper_claimresp: "bottlehelper_claim",
       bottlehelper_startresp: "bottlehelper_start",

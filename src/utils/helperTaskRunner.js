@@ -243,6 +243,7 @@ export async function runInventoryVerifiedGameCommand({
   maxRetries = HELPER_MAX_RETRIES,
   sleepFn = sleep,
   onProgress,
+  shouldStop,
 }) {
   const targetTotal = Math.max(0, Math.trunc(Number(total) || 0));
   const initialRoleInfo = await queryInventory();
@@ -255,17 +256,34 @@ export async function runInventoryVerifiedGameCommand({
   const initialCount = currentCount;
   let verifiedConsumed = 0;
   let verificationIndex = 0;
+  const stopRequested = () => Boolean(shouldStop?.());
+  const stoppedResult = () => ({
+    stopped: true,
+    completed: verifiedConsumed,
+    finalCount: currentCount,
+    initialCount,
+  });
 
   while (verifiedConsumed < targetTotal) {
+    if (stopRequested()) return stoppedResult();
     verificationIndex += 1;
     const remaining = targetTotal - verifiedConsumed;
     const beforeCount = currentCount;
     const plan = buildTenBatchPlan(remaining, batchSize);
     let attemptedAmount = 0;
     let lastStageError = null;
+    let stoppedMidBatch = false;
 
     for (const [index, batchAmount] of plan.entries()) {
+      if (stopRequested()) {
+        stoppedMidBatch = true;
+        break;
+      }
       for (let attempt = 0; ; attempt++) {
+        if (stopRequested()) {
+          stoppedMidBatch = true;
+          break;
+        }
         try {
           await tokenStore.sendMessageWithPromise(
             tokenId,
@@ -285,12 +303,17 @@ export async function runInventoryVerifiedGameCommand({
           break;
         }
       }
-
+      if (stoppedMidBatch) break;
       attemptedAmount += batchAmount;
 
       if (delayMs > 0 && index < plan.length - 1) {
         await sleepFn(delayMs);
       }
+    }
+
+    // 中途停止：这一轮一批都没发出去，直接结束
+    if (attemptedAmount <= 0) {
+      return stoppedResult();
     }
 
     const roleInfo = await queryInventory();
@@ -315,6 +338,10 @@ export async function runInventoryVerifiedGameCommand({
       beforeCount,
       afterCount: currentCount,
     });
+
+    if (stoppedMidBatch) {
+      return stoppedResult();
+    }
 
     if (verifiedConsumed < targetTotal && delayMs > 0) {
       await sleepFn(delayMs);
