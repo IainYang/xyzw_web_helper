@@ -1394,6 +1394,7 @@ export class XyzwWebSocketClient {
       apex_getroleinforesp: "apex_getroleinfo",
       apex_taskclaimresp: "apex_taskclaim",
       apex_guessclaimresp: "apex_guessclaim",
+      store_goodslistresp: "store_goodslist",
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
       apex_get64oppomapresp: "apex_get64oppomap",

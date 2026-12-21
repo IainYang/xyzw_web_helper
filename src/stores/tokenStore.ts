@@ -767,6 +767,7 @@ export const useTokenStore = defineStore("tokens", () => {
     tokenId: string,
     base64Token: string,
     customWsUrl = null,
+    expectedConnection?: Partial<WebSocketConnection> | null,
   ) => {
     if (isGameTokenRunning(tokenId)) return null;
     wsLogger.info(`开始创建连接: ${tokenId}`);
@@ -780,6 +781,13 @@ export const useTokenStore = defineStore("tokens", () => {
 
     try {
       if (isGameTokenRunning(tokenId)) {
+        releaseConnectionLock(tokenId, "connect");
+        return null;
+      }
+      if (
+        expectedConnection !== undefined &&
+        (wsConnections.value[tokenId] ?? null) !== expectedConnection
+      ) {
         releaseConnectionLock(tokenId, "connect");
         return null;
       }
@@ -960,9 +968,13 @@ export const useTokenStore = defineStore("tokens", () => {
   /**
    * Close the current transport before replacing its connection record.
    * @param {string} tokenId Account connection to close.
+   * @param {object} [expected] Close only this connection if supplied.
    * @returns {Promise<void>} Resolves after transport closure or the five-second limit.
    */
-  const closeWebSocketConnectionAsync = async (tokenId: string) => {
+  const closeWebSocketConnectionAsync = async (
+    tokenId: string,
+    expected?: Partial<WebSocketConnection>,
+  ) => {
     const lockAcquired = await acquireConnectionLock(tokenId, "disconnect");
     if (!lockAcquired) {
       wsLogger.warn(`无法获取断开连接锁: ${tokenId}`);
@@ -971,6 +983,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
     try {
       const connection = wsConnections.value[tokenId];
+      if (expected && connection !== expected) return;
       if (connection && connection.client) {
         wsLogger.debug(`开始优雅关闭连接: ${tokenId}`);
 
@@ -1014,8 +1027,11 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 同步版本的关闭连接（保持向后兼容）
-  const closeWebSocketConnection = (tokenId: string) => {
-    closeWebSocketConnectionAsync(tokenId).catch((error) => {
+  const closeWebSocketConnection = (
+    tokenId: string,
+    expected?: Partial<WebSocketConnection>,
+  ) => {
+    return closeWebSocketConnectionAsync(tokenId, expected).catch((error) => {
       wsLogger.error(`关闭连接异步操作失败 [${tokenId}]:`, error);
     });
   };

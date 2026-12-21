@@ -513,32 +513,18 @@
                 >
                   逐鹿盐山竞猜
                 </n-button>
-              </n-space>
-            </n-tab-pane>
-            <n-tab-pane name="baoku" tab="宝库">
-              <n-space>
                 <n-button
                   size="small"
-                  @click="batchbaoku13"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  @click="batchAppointPkRoom"
+                  >预约当前赛事</n-button
                 >
-                  一键宝库前3层
-                </n-button>
                 <n-button
                   size="small"
-                  @click="batchbaoku45"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  @click="batchApexClaimTasks"
+                  >领取赛事奖励</n-button
                 >
-                  一键宝库4,5层
-                </n-button>
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="weirdTower" tab="怪异塔">
@@ -3377,8 +3363,6 @@ import {
 } from "@/utils/batch/blackMarketConfig";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
-import { isSameGameValue } from "@/utils/gameValue.js";
-
 import { attachTokenBins, restoreTokenBins } from "@/utils/tokenBinBackup";
 
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
@@ -3466,10 +3450,6 @@ const tokens = computed(() => tokenStore.gameTokens);
 const ismengjingActivityOpen = computed(() => {
   const day = new Date().getDay();
   return day === 0 || day === 1 || day === 3 || day === 4;
-});
-const isbaokuActivityOpen = computed(() => {
-  const day = new Date().getDay();
-  return !isSameGameValue(day, 1) && !isSameGameValue(day, 2);
 });
 const isarenaActivityOpen = computed(() => {
   const hour = new Date().getHours();
@@ -4002,7 +3982,7 @@ const batchSettings = reactive({
   commandDelay: 500, // 命令间延迟
   taskDelay: 500, // 任务间延迟
   actionDelay: 300, // 一般操作延迟（开箱、钓鱼、招募等）
-  battleDelay: 500, // 战斗延迟（宝库、竞技场等）
+  battleDelay: 500, // 战斗延迟（竞技场等）
   refreshDelay: 1000, // 刷新延迟
   longDelay: 3000, // 长延迟（功法赠送等）
   // 其他配置
@@ -4129,7 +4109,6 @@ const taskGroupDefinitions = [
       "batchBuyDreamItems",
     ],
   },
-  { name: "baoku", label: "宝库", tasks: ["batchbaoku13", "batchbaoku45"] },
   {
     name: "weirdTower",
     label: "怪异塔",
@@ -5095,8 +5074,6 @@ function getScheduledTask(taskName) {
     batchFish,
     batchRecruit,
     batchRedeemCodes,
-    batchbaoku13,
-    batchbaoku45,
     batchmengjing,
     batchclubsign,
     batchCampChallenge,
@@ -5270,17 +5247,6 @@ const executeScheduledTask = async (task) => {
     for (const taskName of task.selectedTasks) {
       if (shouldStop.value) break;
 
-      if (
-        ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
-        !isbaokuActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在宝库开放时间)`,
-          type: "warning",
-        });
-        continue;
-      }
 
       if (
         ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
@@ -6490,6 +6456,7 @@ const createTaskDeps = () => ({
   isRunning,
   shouldStop,
   ensureConnection,
+  waitForConnectionSlot,
   releaseConnectionSlot,
   connectionQueue,
   batchSettings,
@@ -6571,7 +6538,7 @@ const {
 } = tasksItem;
 
 const tasksDungeon = createTasksDungeon(createTaskDeps());
-const { batchbaoku13, batchbaoku45, batchmengjing, batchBuyDreamItems } =
+const { batchmengjing, batchBuyDreamItems } =
   tasksDungeon;
 
 const tasksArena = createTasksArena(createTaskDeps());
@@ -7120,9 +7087,10 @@ const stopBatch = () => {
 @media (max-width: 768px) {
   .batch-daily-tasks {
     padding: 12px;
-    height: 100vh;
-    overflow-y: auto;
-    overflow-x: hidden;
+    /* 用文档流自然高度，别锁 100vh（扣掉 sticky 导航栏与 iOS 动态工具栏后内容会被推出去） */
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
   }
 
   .main-layout {
